@@ -43,6 +43,18 @@ public class AttemptCommandLineTests
         Assert.StartsWith("error:", error);
     }
 
+    [Theory]
+    [InlineData(1, "--bogus")]
+    [InlineData(1, "--project")]
+    [InlineData(1, "--list", "--stats")]
+    [InlineData(0, "--hook", "--bogus")]
+    [InlineData(0, "--hook", "--project", @"C:\no\such\folder")]
+    public void BadArguments_ExitWithOne_NeverTwo_AndHookWithZero(int expected, params string[] args)
+    {
+        Assert.Null(AttemptCommandLine.Parse(args, Path.GetTempPath(), out _));
+        Assert.Equal(expected, AttemptCommandLine.ArgumentErrorExitCode(args));
+    }
+
     [Fact]
     public void List_PrintsEveryRecord_NewestFirst_WithStatusAndTotal()
     {

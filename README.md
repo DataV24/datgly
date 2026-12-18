@@ -67,32 +67,28 @@ Cada llamada a una herramienta agrega una línea a `.attempts/usage.jsonl` con l
 
 ## Conectar con Claude Code
 
-1. Publica el servidor. El script lo deja en `%LOCALAPPDATA%\AttemptMemory\server` y al final imprime la ruta del .exe:
+1. Publica el servidor:
 
    ```powershell
    powershell -ExecutionPolicy Bypass -File scripts/publish.ps1
    ```
 
-2. Regístralo solo para ti, con el alcance local (el de por defecto). No uses el alcance `project` ni `.mcp.json`, porque las rutas son de tu equipo. Windows PowerShell 5.1 se come el `--` al llamar programas, así que corre este comando desde Git Bash, cmd o PowerShell 7:
+   El script deja cada versión en su propia carpeta, `%USERPROFILE%\.attemptmemory\server\<commit corto>-<yyyyMMddHHmmss>\`, fuera de AppData. Después:
 
-   ```
-   claude mcp add --transport stdio attempts -- "C:\Users\<tú>\AppData\Local\AttemptMemory\server\AttemptMemory.Server.exe" --project "C:\ruta\a\tu\proyecto"
-   ```
+   - prueba el .exe nuevo como hook (con `{}` por stdin debe salir con 0 y sin nada en stdout); si falla, borra esa carpeta y se detiene sin cambiar nada más;
+   - cambia la ruta del .exe en los dos hooks de `.claude/settings.local.json` (si el archivo no existe, lo crea con los dos hooks);
+   - vuelve a registrar el servidor MCP `attempts` con la ruta nueva, alcance local y `--project <este repo>` (`claude mcp remove attempts -s local` y `claude mcp add`); si no encuentra `claude`, imprime los dos comandos para que los corras tú desde Git Bash, cmd o PowerShell 7 (Windows PowerShell 5.1 se come el `--`);
+   - borra las versiones viejas salvo las 2 más recientes, y salta las que estén en uso;
+   - imprime la ruta nueva y `Open a new session to load it.`
 
-   Revisa que el comando y los argumentos quedaron exactos con `claude mcp get attempts`. Si falta algo, bórralo con `claude mcp remove attempts` y repítelo.
+   No uses el alcance `project` ni `.mcp.json` para el servidor, porque las rutas son de tu equipo.
 
-3. Reinicia Claude Code.
-4. En Claude Code escribe `/mcp` y revisa que `attempts` aparezca conectado con sus dos herramientas.
+2. Abre una sesión nueva de Claude Code.
+3. Escribe `/mcp` y revisa que `attempts` aparezca conectado con sus dos herramientas. Con `claude mcp get attempts` ves el comando y los argumentos exactos.
 
 ### Actualizar el servidor
 
-Mientras Claude Code está abierto, el .exe está en uso y no se puede reemplazar. Para actualizarlo:
-
-1. Cierra Claude Code.
-2. Publica otra vez con `scripts/publish.ps1`. Si el .exe sigue en uso, el script se detiene y te lo dice.
-3. Vuelve a abrir Claude Code.
-
-No hace falta registrarlo de nuevo: la ruta no cambia.
+Ya no hace falta cerrar Claude Code: cada versión va a una carpeta nueva, así que el .exe que está usando una sesión abierta no se toca. Corre otra vez `scripts/publish.ps1` y abre una sesión nueva para que cargue el servidor y los hooks nuevos. Las sesiones que ya estaban abiertas siguen usando el servidor MCP anterior hasta que las cierres (los hooks suelen tomar la ruta nueva enseguida, porque Claude Code vigila `settings.local.json`).
 
 ## Consultas automáticas
 

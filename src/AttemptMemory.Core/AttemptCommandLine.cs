@@ -17,6 +17,12 @@ public static class AttemptCommandLine
 {
     private const string Usage = "Use --project <path>, --list, --stats, --fetch, --hook or --publish [--remote <name>] [--yes].";
 
+    /// <summary>
+    /// Exit code for bad arguments: 1, never 2, because a Stop hook reads exit code 2 as "do not stop".
+    /// With --hook it is 0: a hook error must never stop Claude Code.
+    /// </summary>
+    public static int ArgumentErrorExitCode(string[] args) => args.Contains("--hook") ? 0 : 1;
+
     /// <summary>Returns the options, or null with an error message for stderr.</summary>
     public static CommandLineOptions? Parse(string[] args, string currentDirectory, out string? error)
     {
