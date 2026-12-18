@@ -1,12 +1,17 @@
 namespace AttemptMemory.Core;
 
+/// <summary>What a search showed: the text and the record behind each line.</summary>
+public sealed record SearchResult(string Text, IReadOnlyList<AttemptRecord> Shown);
+
 /// <summary>Finds the few records that matter for a task or an error. Output is at most 3 short lines.</summary>
 public sealed class AttemptSearch(AttemptStore store)
 {
     public const int MaxLines = 3;
     public const int MaxLineLength = 300;
+    public const int FileBonus = 2;
     public const string NoResults = "0 attempts.";
     public const string ApplyWorked = "Apply the WORKED fix directly; do not reproduce the failure first.";
+    public const string TryWorked = "Try the WORKED fix first.";
 
     /// <summary>My records that no other record of mine replaces.</summary>
     public static List<AttemptRecord> Current(IReadOnlyCollection<AttemptRecord> mine)
@@ -15,17 +20,33 @@ public sealed class AttemptSearch(AttemptStore store)
         return mine.Where(r => !replaced.Contains(r.Id)).ToList();
     }
 
+    /// <summary>Searches my records and the ones fetched from sources, against the versions measured now.</summary>
+    public string Find(string? task, string? error)
+    {
+        var all = store.LoadForSearch();
+        var environment = ProjectEnvironment.ReadFor(store.ProjectRoot, all.Select(r => r.Record));
+        return FindMixed(all, task, error, environment, store.ProjectRoot);
+    }
+
     /// <summary>Searches my records and the ones fetched from sources.</summary>
     public string Find(string? task, string? error, IReadOnlyDictionary<string, string> environment) =>
-        FindMixed(store.LoadForSearch(), task, error, environment);
+        FindMixed(store.LoadForSearch(), task, error, environment, store.ProjectRoot);
 
     /// <summary>Searches only the given records, all treated as mine.</summary>
     public static string Find(IReadOnlyList<AttemptRecord> all, string? task, string? error, IReadOnlyDictionary<string, string> environment) =>
         FindMixed(all.Select(r => new SearchRecord(r)).ToList(), task, error, environment);
 
-    /// <summary>Searches mine and fetched records together.</summary>
-    public static string FindMixed(IReadOnlyList<SearchRecord> all, string? task, string? error, IReadOnlyDictionary<string, string> environment)
+    /// <summary>Searches mine and fetched records together. With <paramref name="projectRoot"/>, lines get file notes.</summary>
+    public static string FindMixed(IReadOnlyList<SearchRecord> all, string? task, string? error,
+        IReadOnlyDictionary<string, string> environment, string? projectRoot = null) =>
+        FindDetailed(all, task, error, environment, projectRoot).Text;
+
+    /// <summary>Like <see cref="FindMixed"/>, and also says which record each line shows.</summary>
+    public static SearchResult FindDetailed(IReadOnlyList<SearchRecord> all, string? task, string? error,
+        IReadOnlyDictionary<string, string> environment, string? projectRoot = null)
     {
+        var none = new SearchResult(NoResults, []);
+
         // One entry per Id; mine win over fetched copies.
         var unique = all
             .GroupBy(r => r.Record.Id, StringComparer.OrdinalIgnoreCase)
@@ -41,7 +62,7 @@ public sealed class AttemptSearch(AttemptStore store)
                 replaced.Add(t.Record.Id);
         var visible = unique.Where(r => !replaced.Contains(r.Record.Id)).ToList();
         if (visible.Count == 0)
-            return NoResults;
+            return none;
 
         // a) Same error signature.
         var signature = string.IsNullOrWhiteSpace(error) ? null : ErrorSignature.Create(error);
@@ -49,20 +70,21 @@ public sealed class AttemptSearch(AttemptStore store)
             ? new HashSet<string>()
             : visible.Where(r => r.Record.ErrorSignature == signature).Select(r => r.Record.Id).ToHashSet();
 
-        // b) Keyword overlap with Goal, Attempt and Cause.
+        // b) Keyword overlap with Goal, Attempt and Cause, plus a bonus when the text names one of the record's Files.
         var queryText = task + " " + (error is null ? "" : ErrorSignature.StripLocations(error));
         var query = TextNormalizer.Keywords(queryText);
         var minimum = query.Count == 1 ? 1 : 2;
+        var mentioned = FileNames.Mentioned(task + "\n" + error);
 
         var scores = new Dictionary<string, int>();
         foreach (var sr in visible)
         {
-            if (query.Count == 0) break;
             var r = sr.Record;
             var words = TextNormalizer.Keywords($"{r.Goal} {r.Attempt} {r.Cause}");
-            var score = query.Count(words.Contains);
-            if (score >= minimum)
-                scores[r.Id] = score;
+            var keywordScore = query.Count == 0 ? 0 : query.Count(words.Contains);
+            var fileMatch = mentioned.Count > 0 && r.Files.Any(f => mentioned.Contains(FileNames.Stem(f)));
+            if (keywordScore >= minimum || fileMatch)
+                scores[r.Id] = (keywordScore >= minimum ? keywordScore : 0) + (fileMatch ? FileBonus : 0);
         }
 
         // c) Keep the best score and one less.
@@ -70,7 +92,7 @@ public sealed class AttemptSearch(AttemptStore store)
         var hits = scores.Where(kv => kv.Value >= best - 1).Select(kv => kv.Key).ToHashSet();
         hits.UnionWith(bySignature);
         if (hits.Count == 0)
-            return NoResults;
+            return none;
 
         // e) Group by outcome + normalized attempt. A record that confirms another joins that record's group
         //    (others' Confirms only reach their own records).
@@ -99,9 +121,11 @@ public sealed class AttemptSearch(AttemptStore store)
             .ThenBy(g => OutcomeRank(g.Latest.Record.Outcome))
             .ThenByDescending(g => g.Score)
             .ThenByDescending(g => g.LastSeen)
-            .Take(MaxLines);
+            .Take(MaxLines)
+            .ToList();
 
-        // g) One line per group. The first WORKED line of mine that still applies says to use it right away.
+        // g) One line per group. The first WORKED line of mine that still applies says to use it: right away
+        //    when 2 or more records back it (or it was confirmed), as a first try when only one does.
         //    Never for others' text: that would be an instruction coming from a stranger.
         var told = false;
         var lines = groups.Select(g =>
@@ -110,9 +134,13 @@ public sealed class AttemptSearch(AttemptStore store)
                 && g.Latest.Record.Outcome == AttemptOutcome.Worked
                 && ConditionChecker.Evaluate(g.Latest.Record.Conditions, environment).Status != ConditionStatus.Changed;
             told |= apply;
-            return FormatLine(g.Latest.Record, g.Members, environment, apply ? " | " + ApplyWorked : "");
+            var advice = !apply ? "" : " | " + (g.Members.Count >= 2 ? ApplyWorked : TryWorked);
+            var notes = projectRoot is null ? "" : FileNotes.For(g.Latest.Record, projectRoot);
+            return FormatLine(g.Latest.Record, g.Members, environment, notes + advice);
         }).ToList();
-        return lines.Count == 0 ? NoResults : string.Join('\n', lines);
+        return lines.Count == 0
+            ? none
+            : new SearchResult(string.Join('\n', lines), groups.Select(g => g.Latest.Record).ToList());
     }
 
     /// <summary>Mine may point at anything; a fetched record only at records of the same source and author.</summary>
@@ -136,11 +164,13 @@ public sealed class AttemptSearch(AttemptStore store)
     /// <summary>
     /// The find_attempts line. Status is always measured against my project. A group made only of others'
     /// records ends with "| unverified, from &lt;author&gt;". That suffix and <paramref name="ending"/> are never cut.
+    /// A FAILED or PARTIAL line backed by a single record says "1 report", so one bad day does not read as a rule.
     /// </summary>
     public static string FormatLine(AttemptRecord shown, IReadOnlyCollection<SearchRecord> members, IReadOnlyDictionary<string, string> environment, string ending = "")
     {
         var authors = members.Select(m => m.Record.Author).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
-        var count = $"x{members.Count}" + (authors.Count > 1 ? $", {authors.Count} authors" : "");
+        var count = (members.Count == 1 && shown.Outcome != AttemptOutcome.Worked ? "1 report" : $"x{members.Count}")
+            + (authors.Count > 1 ? $", {authors.Count} authors" : "");
 
         var check = ConditionChecker.Evaluate(shown.Conditions, environment);
         var status = check.Status switch
@@ -151,7 +181,7 @@ public sealed class AttemptSearch(AttemptStore store)
         };
 
         var suffix = members.Count > 0 && members.All(m => m.IsForeign)
-            ? $" | unverified, from {Shorten(string.Join(", ", authors), 60)}"
+            ? ending + $" | unverified, from {Shorten(string.Join(", ", authors), 60)}"
             : ending;
 
         var body = $"[{shown.ShortId}] {shown.Outcome.ToString().ToUpperInvariant()} {count} | {status} | {Flat(shown.Attempt)} | cause: {Flat(shown.Cause)} | goal: {Flat(shown.Goal)}";

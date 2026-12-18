@@ -27,7 +27,7 @@ public class KnownAndAppliedTests
     private static string Id(string reply) => reply["logged ".Length..];
 
     [Fact]
-    public void OwnWorkedWithoutConditions_IsValid_AndSaysToApplyIt()
+    public void OwnWorkedWithoutConditions_IsValid_AndSaysToTryItFirst()
     {
         var (p, store, logger) = Setup();
         using var _ = p;
@@ -37,7 +37,46 @@ public class KnownAndAppliedTests
 
         Assert.Contains("| VALID (no version check) |", line);
         Assert.DoesNotContain("unverified", line, StringComparison.OrdinalIgnoreCase);
+        Assert.EndsWith(" | " + AttemptSearch.TryWorked, line);
+    }
+
+    [Fact]
+    public void WorkedBackedByTwoRecords_SaysToApplyItDirectly()
+    {
+        var (p, store, logger) = Setup();
+        using var _ = p;
+        logger.Log(Request());
+        logger.Log(Request(error: "error TL015: data seal missing"));
+
+        var line = Find(p, store);
+
+        Assert.Contains("WORKED x2", line);
         Assert.EndsWith(" | " + AttemptSearch.ApplyWorked, line);
+    }
+
+    [Fact]
+    public void ConfirmedWorked_SaysToApplyItDirectly()
+    {
+        var (p, store, logger) = Setup();
+        using var _ = p;
+        var id = Id(logger.Log(Request()));
+        logger.Log(new LogRequest("Change the sealed data", "Edited data.json again", "worked", "Same fix, second time", [], null, null, id));
+
+        Assert.EndsWith(" | " + AttemptSearch.ApplyWorked, Find(p, store));
+    }
+
+    [Fact]
+    public void SingleFailedOrPartial_Says1Report_WorkedKeepsTheCount()
+    {
+        var failed = new AttemptRecord { Goal = "g", Attempt = "a", Outcome = AttemptOutcome.Failed, Cause = "c" };
+        var partial = failed with { Outcome = AttemptOutcome.Partial };
+        var worked = failed with { Outcome = AttemptOutcome.Worked };
+        var env = new Dictionary<string, string>();
+
+        Assert.Contains("FAILED 1 report |", AttemptSearch.FormatLine(failed, [failed], env));
+        Assert.Contains("PARTIAL 1 report |", AttemptSearch.FormatLine(partial, [partial], env));
+        Assert.Contains("WORKED x1 |", AttemptSearch.FormatLine(worked, [worked], env));
+        Assert.Contains("FAILED x2 |", AttemptSearch.FormatLine(failed, [failed, failed with { Id = "other" }], env));
     }
 
     [Fact]
@@ -52,7 +91,7 @@ public class KnownAndAppliedTests
 
         Assert.Equal(2, lines.Length);
         Assert.All(lines, l => Assert.True(l.Length <= AttemptSearch.MaxLineLength));
-        Assert.Single(lines, l => l.EndsWith(AttemptSearch.ApplyWorked));
+        Assert.Single(lines, l => l.EndsWith(AttemptSearch.TryWorked));
     }
 
     [Fact]

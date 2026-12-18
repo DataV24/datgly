@@ -48,7 +48,7 @@ public class SharingTests
         Assert.Equal(1, results.Single().Saved);
         Assert.True(File.Exists(Directory.GetFiles(Path.Combine(s.B, ".attempts", "remote", "origin"), $"*{id}.json").Single()));
         var line = FindIn(s.B, "sqlite database locked migrations");
-        Assert.StartsWith($"[{id}] FAILED x1 | VALID |", line);
+        Assert.StartsWith($"[{id}] FAILED 1 report | VALID |", line);
         Assert.EndsWith("| unverified, from Ana", line);
     }
 
@@ -281,7 +281,7 @@ public class SharingTests
         var code = AttemptCommandLine.RunReport(options, output, TextWriter.Null, new StringReader("n\n"));
 
         Assert.Equal(0, code);
-        Assert.Contains("FAILED x1", output.ToString());
+        Assert.Contains("FAILED 1 report", output.ToString());
         Assert.Contains("(s/N)", output.ToString());
         Assert.Contains("cancelled", output.ToString());
         Assert.Equal("", Git(s.Bare, "ls-remote", "--heads", s.Bare, "attempts").Trim());

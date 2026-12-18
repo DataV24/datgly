@@ -14,10 +14,24 @@ Tiene dos herramientas:
 Ejemplo de respuesta de `find_attempts`:
 
 ```
-[3c9e0c2e] FAILED x1 | VALID | Set busy timeout to 5000 ms in the connection string | cause: Migrations open a second connection that ignores the timeout | goal: Fix SQLite database locked during migrations
+[3c9e0c2e] FAILED 1 report | VALID | Set busy timeout to 5000 ms in the connection string | cause: Migrations open a second connection that ignores the timeout | goal: Fix SQLite database locked during migrations
 ```
 
-`VALID` significa que las versiones son las mismas que cuando falló: no lo repitas. `CHANGED (Paquete 9.0.4->10.0.1)` significa que algo cambió y se puede reintentar. `VALID (no version check)` significa que el registro no tiene condiciones, así que no hay versiones que comparar. La primera línea propia `WORKED` que siga siendo válida termina en `Apply the WORKED fix directly; do not reproduce the failure first.`
+`VALID` significa que las versiones son las mismas que cuando se registró: las condiciones coinciden, no que el diagnóstico sea correcto. No lo repitas a ciegas; reintenta solo si tienes una razón. `CHANGED (Paquete 9.0.4->10.0.1)` significa que algo cambió y se puede reintentar. `VALID (no version check)` significa que el registro no tiene condiciones, así que no hay versiones que comparar.
+
+`1 report` aparece en una línea FAILED o PARTIAL que tiene un solo registro; `x3` significa que tres registros coinciden. La primera línea propia `WORKED` que siga siendo válida termina en `Try the WORKED fix first.`, o en `Apply the WORKED fix directly; do not reproduce the failure first.` si la respaldan 2 o más registros o fue confirmada.
+
+Si un archivo de `files` ya no existe, la línea agrega `file gone: Nombre.cs`; si cambió más de la mitad de sus líneas desde el commit del registro, según git, agrega `file changed: Nombre.cs`. Es solo una nota: no cambia `VALID` ni `CHANGED`. Sin git o sin commit no agrega nada. La búsqueda también suma puntos a un registro cuando el prompt, la tarea o el error nombran uno de sus archivos o clases, sin ruta ni extensión: `MigrationService.cs` y `MigrationService` cuentan igual.
+
+**Qué lee el servidor para medir versiones.** Hoy: los `PackageReference` y los target frameworks (`@framework`) de los `.csproj`, `Directory.Packages.props`, `pubspec.lock` (Dart y Flutter), el SDK de .NET (`@sdk`, de `global.json` o, si no hay, de `dotnet --version` con límite de 3 segundos) y el sistema operativo (`@os`: windows, linux o macos). Todavía no: npm (`package.json` y sus lock), pip (`requirements.txt`, `pyproject.toml`), Cargo, módulos de Go, Maven ni Gradle. En esos proyectos se puede registrar igual, pero sin paquetes que comparar las líneas dicen `VALID (no version check)`.
+
+## ¿Por qué no basta con CLAUDE.md?
+
+Podrías escribir "no subas el busy timeout, no sirve" en `CLAUDE.md` o `AGENTS.md`. Nexia existe porque ese archivo es un mal lugar para eso:
+
+- **Se carga completo en cada sesión, y tiende a crecer.** Cada línea cuesta tokens en cada sesión, tenga o no que ver con la tarea. Un estudio sobre archivos de contexto de repositorio ([Gloaguen et al., 2026](https://arxiv.org/abs/2602.11988)) corrió Claude Code, Codex y Qwen Code en tareas reales con y sin `CLAUDE.md`/`AGENTS.md`: los archivos en general no subieron la tasa de éxito y subieron el costo de inferencia más de 20 % en promedio. Nexia muestra como máximo 3 líneas, y solo las que coinciden.
+- **Una línea ahí nunca caduca.** "X no funciona" sigue escrito después de actualizar el paquete que lo hacía fallar. Cada registro de Nexia guarda las versiones en que ocurrió y aparece como `CHANGED` cuando cambian.
+- **No aparece en el momento del error.** El archivo se lee al empezar la sesión; el agente tiene que relacionar una línea que leyó hace una hora con el error que tiene delante. El hook de Nexia compara la firma del error en el momento en que falla un comando y pone el registro junto al error.
 
 `log_attempt` rechaza lo que ya se sabe (a la vez el mismo error, el mismo intento, el mismo resultado y las mismas condiciones) con `already known as <id>; no need to log it`.
 
@@ -117,6 +131,7 @@ AttemptMemory.Server.exe --project C:\ruta\a\tu\proyecto --stats
 
 - `--list` muestra todos los registros, del más reciente al más antiguo, con el formato de `find_attempts` y su estado contra las versiones actuales, y al final el total.
 - `--stats` muestra los registros por resultado, las llamadas a `find_attempts` y cuántas devolvieron algo, las llamadas a `log_attempt`, los rechazos y el promedio de caracteres por respuesta. Si usas los hooks (ver [Consultas automáticas](#consultas-automáticas)), también muestra los prompts que vio el hook y cuántos tuvieron resultados, las fallas que vio y cuántas tuvieron resultados, y los recordatorios de Stop y cuántos terminaron en un `log_attempt` (uno hecho dentro de los 30 minutos siguientes).
+- `--stats` también dice si los avisos sirven. Cada registro que un hook mostró en una sesión cuenta una vez: `did not prevent the failure` si después, en la misma sesión, falló un comando con la firma de error del registro; `no repeat` si no (una sesión todavía abierta cuenta aquí mientras tanto), y `no signal` si el registro no tiene firma. Además cuenta los registros que se mostraron más de una vez (`records shown more than once`). Para eso, los hooks guardan en `usage.jsonl` la sesión, la firma de la falla y los ids y firmas de los registros que mostraron.
 
 Cada llamada a una herramienta agrega una línea a `.attempts/usage.jsonl` con la hora (UTC), la herramienta, la consulta (recortada a 120 caracteres, con la carpeta del usuario como `~`), las líneas devueltas, el largo de la respuesta y si hubo un rechazo. Si escribir ese archivo falla, se avisa por stderr y la herramienta sigue.
 
@@ -236,7 +251,7 @@ El servidor también trae en segundo plano al arrancar, si el último fetch tien
 Lo ajeno es una pista, no una verdad. `VALID` o `CHANGED` se calcula siempre contra las versiones de **tu** proyecto. Una línea que solo tiene registros de otras personas termina así:
 
 ```
-[3c9e0c2e] FAILED x1 | CHANGED (Microsoft.EntityFrameworkCore.Sqlite 9.0.4->10.0.1) | Set busy timeout ... | unverified, from Ana
+[3c9e0c2e] FAILED 1 report | CHANGED (Microsoft.EntityFrameworkCore.Sqlite 9.0.4->10.0.1) | Set busy timeout ... | unverified, from Ana
 ```
 
 `x3, 2 authors` cuenta los autores distintos, tuyos y ajenos. Un `replaces` o `confirms` de otra persona solo afecta registros de esa misma persona: nunca oculta uno tuyo. `--stats` muestra cuántos registros ajenos hay por fuente y la hora del último fetch.

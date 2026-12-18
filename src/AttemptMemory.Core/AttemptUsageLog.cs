@@ -2,8 +2,16 @@ using System.Text.Json;
 
 namespace AttemptMemory.Core;
 
-/// <summary>One line of .attempts/usage.jsonl.</summary>
-public sealed record UsageEntry(DateTimeOffset Time, string Tool, string Query, int Results, int ResponseChars, bool Ok);
+/// <summary>A record a hook showed, with its error signature (null when it has none).</summary>
+public sealed record ShownRecord(string Id, string? Signature);
+
+/// <summary>
+/// One line of .attempts/usage.jsonl. Hooks also write the session, the signature of the failure (hook-failure)
+/// and the records they showed, so --stats can tell whether a warning was followed by the same failure.
+/// Older lines have none of these and still read.
+/// </summary>
+public sealed record UsageEntry(DateTimeOffset Time, string Tool, string Query, int Results, int ResponseChars, bool Ok,
+    string? Session = null, string? Signature = null, IReadOnlyList<ShownRecord>? Shown = null);
 
 /// <summary>Appends one line per tool call to .attempts/usage.jsonl. Logging never breaks a tool: failures only warn on stderr.</summary>
 public sealed class AttemptUsageLog
@@ -11,7 +19,12 @@ public sealed class AttemptUsageLog
     public const int MaxQuery = 120;
     public const string SecretPlaceholder = "[hidden: looked like a secret]";
 
-    private static readonly JsonSerializerOptions JsonOptions = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
+    private static readonly JsonSerializerOptions JsonOptions = new()
+    {
+        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+        // Lines without hook data stay as short as before.
+        DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull,
+    };
     private static readonly Lock WriteLock = new();
 
     private readonly TextWriter _warnings;
@@ -27,11 +40,17 @@ public sealed class AttemptUsageLog
     public string FilePath { get; }
 
     /// <summary>Records a call. <paramref name="response"/> is what the tool returned, or the rejection message.</summary>
-    public void Record(string tool, string? query, string response, bool ok)
+    public void Record(string tool, string? query, string response, bool ok) => Record(tool, query, response, ok, null, null, null);
+
+    /// <summary>Records a hook call with its session, the failure signature and the records shown.</summary>
+    public void Record(string tool, string? query, string response, bool ok, string? session, string? signature, IReadOnlyList<AttemptRecord>? shown)
     {
         try
         {
-            var entry = new UsageEntry(DateTimeOffset.UtcNow, tool, CleanQuery(query), CountResults(response, ok), response.Length, ok);
+            var entry = new UsageEntry(DateTimeOffset.UtcNow, tool, CleanQuery(query), CountResults(response, ok), response.Length, ok,
+                string.IsNullOrEmpty(session) ? null : session,
+                signature,
+                shown is null || shown.Count == 0 ? null : shown.Select(r => new ShownRecord(r.Id, r.ErrorSignature)).ToList());
             var line = JsonSerializer.Serialize(entry, JsonOptions) + "\n";
             lock (WriteLock)
             {

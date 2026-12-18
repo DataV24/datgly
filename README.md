@@ -10,6 +10,14 @@ When people work with AI agents on the same project, each agent starts blind. It
 
 Nexia keeps a small, local record of those attempts. Agents get the relevant ones in their context before they change something, and add a record when something took more than one try. A failure is never treated as permanent: it is stored with the versions it happened under, and when they change, it is worth trying again.
 
+## Why not just CLAUDE.md?
+
+You could write "do not set the busy timeout, it does not help" in `CLAUDE.md` or `AGENTS.md`. Nexia exists because that file is a poor place for it:
+
+- **It is loaded in full in every session, and it tends to grow.** Every line costs tokens in every session, whether or not it has anything to do with the task. A study of repository context files ([Gloaguen et al., 2026](https://arxiv.org/abs/2602.11988)) ran Claude Code, Codex and Qwen Code on real tasks with and without `CLAUDE.md`/`AGENTS.md`: the files did not generally raise the success rate and raised inference cost by over 20 % on average. Nexia shows at most 3 lines, and only the ones that match.
+- **A line there never expires.** "X does not work" stays true in that file after you upgrade the package that made it fail. Each Nexia record carries the versions it happened under and is marked `CHANGED` when they move.
+- **It is not there when the error happens.** The file is read at the start of the session; the agent has to connect a line it read an hour ago to the error in front of it. Nexia's hook matches the error signature at the moment a command fails and puts the record next to the error.
+
 Internally the project is still called **AttemptMemory**: the .NET projects, the executable (`AttemptMemory.Server.exe`) and the MCP server name (`attempts`).
 
 ## How it works
@@ -19,12 +27,19 @@ Internally the project is still called **AttemptMemory**: the .NET projects, the
 When a record is shown, its versions are compared with your project's current ones:
 
 ```
-[3c9e0c2e] FAILED x1 | VALID | Set busy timeout to 5000 ms in the connection string | cause: Migrations open a second connection that ignores the timeout | goal: Fix SQLite database locked during migrations
+[3c9e0c2e] FAILED 1 report | VALID | Set busy timeout to 5000 ms in the connection string | cause: Migrations open a second connection that ignores the timeout | goal: Fix SQLite database locked during migrations
 ```
 
-- `VALID`: same versions as when it failed. Do not repeat it.
+- `VALID`: same versions as when it was logged. It means the conditions match, not that the diagnosis is correct. Do not repeat it blindly; retry only if you have a reason.
 - `CHANGED (Package 9.0.4->10.0.1)`: something changed since, so it can be retried.
 - `VALID (no version check)`: the record names no packages.
+- `1 report`: a FAILED or PARTIAL line backed by a single record. `x3` means three records agree.
+- A WORKED line ends with `Try the WORKED fix first.`, or with `Apply the WORKED fix directly; do not reproduce the failure first.` when 2 or more records back it or it was confirmed.
+- `file gone: Name.cs` or `file changed: Name.cs`: a file the record names was deleted, or more than half of its lines changed since the record's commit, according to git. Only a note: it does not change `VALID` or `CHANGED`. Without git or a commit there is no note.
+
+A search also gives points to a record when the prompt, task or error names one of the record's files or classes, without path or extension: `MigrationService.cs` and `MigrationService` count the same.
+
+**What the server reads to measure versions.** Today: `PackageReference` and target frameworks (`@framework`) in `.csproj` files, `Directory.Packages.props`, `pubspec.lock` (Dart and Flutter), the .NET SDK (`@sdk`, from `global.json` or else `dotnet --version`, with a 3 second limit) and the operating system (`@os`: windows, linux or macos). Not yet: npm (`package.json`, lock files), pip (`requirements.txt`, `pyproject.toml`), Cargo, Go modules, Maven or Gradle. In those projects records can still be logged, but with no package names to check they show `VALID (no version check)`.
 
 Lookups are cheap by design: at most 3 lines, `0 attempts.` when there is nothing, and never a dump of the whole memory.
 
@@ -85,6 +100,8 @@ AttemptMemory.Server.exe --project C:\path\to\your\project --list
 ```powershell
 AttemptMemory.Server.exe --project C:\path\to\your\project --stats
 ```
+
+`--stats` also says whether the hooks' warnings help. Each record a hook showed in a session counts once: `did not prevent the failure` if a command in the same session later failed with the record's error signature, `no repeat` if it did not (a session still open counts here until then), and `no signal` if the record has no signature. It also counts the records shown more than once.
 
 To build and test from source: `dotnet build` and `dotnet test`.
 

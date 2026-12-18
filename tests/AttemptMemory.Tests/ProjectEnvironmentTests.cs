@@ -5,6 +5,80 @@ namespace AttemptMemory.Tests;
 public class ProjectEnvironmentTests
 {
     [Fact]
+    public void Os_IsAlwaysMeasured()
+    {
+        using var p = new TempProject();
+        var os = ProjectEnvironment.Read(p.Root)["@os"];
+        Assert.Contains(os, new[] { "windows", "linux", "macos" });
+        Assert.Equal(OperatingSystem.IsWindows() ? "windows" : os, os);
+    }
+
+    [Fact]
+    public void Sdk_ComesFromGlobalJson_WithoutRunningDotnet()
+    {
+        using var p = new TempProject();
+        p.Write("global.json", """
+            {
+              // comments are allowed
+              "sdk": { "version": "10.0.100", "rollForward": "latestFeature" },
+            }
+            """);
+        var called = false;
+
+        var env = ProjectEnvironment.Read(p.Root, measureSdk: true, dotnetVersion: _ => { called = true; return "9.9.9"; });
+
+        Assert.Equal("10.0.100", env["@sdk"]);
+        Assert.False(called);
+    }
+
+    [Fact]
+    public void Sdk_FallsBackToDotnetVersion_OnlyWhenAsked_AndIsLeftOutWhenItFails()
+    {
+        using var p = new TempProject();
+
+        Assert.False(ProjectEnvironment.Read(p.Root, measureSdk: false, dotnetVersion: _ => "10.0.101").ContainsKey("@sdk"));
+        Assert.Equal("10.0.101", ProjectEnvironment.Read(p.Root, measureSdk: true, dotnetVersion: _ => "10.0.101\n")["@sdk"]);
+        Assert.False(ProjectEnvironment.Read(p.Root, measureSdk: true, dotnetVersion: _ => null).ContainsKey("@sdk"));
+    }
+
+    [Fact]
+    public void NamesSdk_FindsTheKey_InAnyCase()
+    {
+        var plain = new AttemptRecord { Conditions = new() { ["Serilog"] = "4.0.0" } };
+        var sdk = new AttemptRecord { Conditions = new() { ["@SDK"] = "10.0.100" } };
+
+        Assert.False(ProjectEnvironment.NamesSdk(plain.Conditions.Keys));
+        Assert.True(ProjectEnvironment.NamesSdk(sdk.Conditions.Keys));
+    }
+
+    [Fact]
+    public void DotnetVersion_ReadsTheInstalledSdk()
+    {
+        using var p = new TempProject();
+        // The tests run on dotnet, so it is installed.
+        Assert.Matches(@"^\d+\.\d+\.\d+", ProjectEnvironment.DotnetVersion(p.Root));
+    }
+
+    [Fact]
+    public void Logger_MeasuresSdkAndOs_WhenNamed_AndOldRecordsKeepTheirConditions()
+    {
+        using var p = new TempProject();
+        p.Write("global.json", """{ "sdk": { "version": "10.0.100" } }""");
+        var store = new AttemptStore(p.Root, TextWriter.Null);
+        var logger = new AttemptLogger(store, _ => new SourceInfo(null, "Ana"), "C:/nohome");
+
+        logger.Log(new LogRequest("Build", "Pin the SDK", "worked", "Newer SDK breaks the analyzer", ["@sdk", "@os"]));
+        var record = store.LoadAll().Single();
+
+        Assert.Equal("10.0.100", record.Conditions["@sdk"]);
+        Assert.Equal(ProjectEnvironment.CurrentOs(), record.Conditions["@os"]);
+
+        p.Write("global.json", """{ "sdk": { "version": "10.0.200" } }""");
+        var line = new AttemptSearch(store).Find("pin the sdk build", null);
+        Assert.Contains("CHANGED (@sdk 10.0.100->10.0.200)", line);
+    }
+
+    [Fact]
     public void ReadsCsprojPackagesPropsAndPubspecLock()
     {
         using var p = new TempProject();

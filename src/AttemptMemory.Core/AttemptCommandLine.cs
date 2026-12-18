@@ -98,7 +98,8 @@ public static class AttemptCommandLine
             switch (options.Mode)
             {
                 case RunMode.List:
-                    output.WriteLine(AttemptReport.List(store.LoadAll(), ProjectEnvironment.Read(root)));
+                    var all = store.LoadAll();
+                    output.WriteLine(AttemptReport.List(all, ProjectEnvironment.ReadFor(root, all)));
                     return 0;
 
                 case RunMode.Stats:

@@ -1,3 +1,5 @@
+using System.Diagnostics;
+using System.Text.Json;
 using System.Xml;
 using System.Xml.Linq;
 
@@ -7,13 +9,111 @@ namespace AttemptMemory.Core;
 public static class ProjectEnvironment
 {
     public const string FrameworkKey = "@framework";
+    public const string SdkKey = "@sdk";
+    public const string OsKey = "@os";
+    public static readonly TimeSpan DotnetTimeout = TimeSpan.FromSeconds(3);
 
     private static readonly HashSet<string> IgnoredDirectories = new(StringComparer.OrdinalIgnoreCase)
     {
         "bin", "obj", ".git", ".dart_tool", "node_modules", ".attempts",
     };
 
-    public static Dictionary<string, string> Read(string projectRoot)
+    /// <summary>
+    /// The environment for these records: @sdk falls back to <c>dotnet --version</c> only when one of them names it,
+    /// so a hook does not start dotnet on every call.
+    /// </summary>
+    public static Dictionary<string, string> ReadFor(string projectRoot, IEnumerable<AttemptRecord> records) =>
+        Read(projectRoot, records.Any(r => NamesSdk(r.Conditions.Keys)));
+
+    public static bool NamesSdk(IEnumerable<string> names) =>
+        names.Any(n => string.Equals(n.Trim(), SdkKey, StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>
+    /// Packages, @framework, @os, and @sdk from global.json. With <paramref name="measureSdk"/> and no global.json,
+    /// @sdk comes from <paramref name="dotnetVersion"/> (by default <c>dotnet --version</c>); if that fails, @sdk is left out.
+    /// </summary>
+    public static Dictionary<string, string> Read(string projectRoot, bool measureSdk = false, Func<string, string?>? dotnetVersion = null)
+    {
+        var result = ReadPackages(projectRoot);
+        result[OsKey] = CurrentOs();
+        var sdk = GlobalJsonSdk(projectRoot);
+        if (sdk is null && measureSdk)
+            sdk = (dotnetVersion ?? DotnetVersion)(projectRoot);
+        if (!string.IsNullOrWhiteSpace(sdk))
+            result[SdkKey] = sdk.Trim();
+        return result;
+    }
+
+    public static string CurrentOs() =>
+        OperatingSystem.IsWindows() ? "windows" : OperatingSystem.IsMacOS() ? "macos" : "linux";
+
+    /// <summary>sdk.version from the nearest global.json in the project folder or above it, as dotnet looks for it.</summary>
+    public static string? GlobalJsonSdk(string projectRoot)
+    {
+        for (var dir = new DirectoryInfo(projectRoot); dir is not null; dir = dir.Parent)
+        {
+            var path = Path.Combine(dir.FullName, "global.json");
+            if (!File.Exists(path))
+                continue;
+            try
+            {
+                using var doc = JsonDocument.Parse(File.ReadAllText(path), new JsonDocumentOptions
+                {
+                    CommentHandling = JsonCommentHandling.Skip,
+                    AllowTrailingCommas = true,
+                });
+                return doc.RootElement.ValueKind == JsonValueKind.Object
+                    && doc.RootElement.TryGetProperty("sdk", out var s) && s.ValueKind == JsonValueKind.Object
+                    && s.TryGetProperty("version", out var v) && v.ValueKind == JsonValueKind.String
+                    ? v.GetString()
+                    : null;
+            }
+            catch (Exception ex) when (ex is JsonException or IOException or UnauthorizedAccessException)
+            {
+                Console.Error.WriteLine($"warning: could not read {path}: {ex.Message}");
+                return null;
+            }
+        }
+        return null;
+    }
+
+    /// <summary>Output of <c>dotnet --version</c> in the project folder, or null if it fails or takes longer than 3 seconds.</summary>
+    public static string? DotnetVersion(string projectRoot)
+    {
+        try
+        {
+            var info = new ProcessStartInfo("dotnet")
+            {
+                WorkingDirectory = projectRoot,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                UseShellExecute = false,
+                CreateNoWindow = true,
+            };
+            info.ArgumentList.Add("--version");
+            info.Environment["DOTNET_CLI_TELEMETRY_OPTOUT"] = "1";
+            info.Environment["DOTNET_NOLOGO"] = "1";
+            using var process = Process.Start(info);
+            if (process is null)
+                return null;
+            var stdout = process.StandardOutput.ReadToEndAsync();
+            _ = process.StandardError.ReadToEndAsync();
+            if (!process.WaitForExit(DotnetTimeout))
+            {
+                try { process.Kill(entireProcessTree: true); } catch (InvalidOperationException) { }
+                Console.Error.WriteLine("warning: dotnet --version took longer than 3 seconds; @sdk not measured.");
+                return null;
+            }
+            var version = stdout.GetAwaiter().GetResult().Trim();
+            return process.ExitCode == 0 && version.Length > 0 && !version.Contains('\n') ? version : null;
+        }
+        catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException or IOException)
+        {
+            return null;
+        }
+    }
+
+    private static Dictionary<string, string> ReadPackages(string projectRoot)
     {
         var found = new Dictionary<string, SortedSet<string>>(StringComparer.OrdinalIgnoreCase);
 

@@ -143,12 +143,12 @@ public sealed partial class AttemptHook
         var command = (input["tool_input"] as JsonObject) is { } toolInput ? Text(toolInput, "command") : null;
         SaveFailure(new SessionFailure(sessionId, _now(), signature, Clean(command, MaxCommand), Clean(FirstLine(excerpt), MaxErrorLine)));
 
-        var found = AttemptSearch.FindMixed(_store.LoadForSearch(), null, excerpt, ProjectEnvironment.Read(_store.ProjectRoot));
-        _usage.Record(FailureTool, FirstLine(excerpt), found, ok: true);
-        if (found == AttemptSearch.NoResults)
+        var found = Search(null, excerpt);
+        _usage.Record(FailureTool, FirstLine(excerpt), found.Text, ok: true, sessionId, signature, found.Shown);
+        if (found.Text == AttemptSearch.NoResults)
             return null;
 
-        return Context("PostToolUseFailure", ContextHeader, found);
+        return Context("PostToolUseFailure", ContextHeader, found.Text);
     }
 
     /// <summary>Searches with the prompt as the task. Adds nothing to the context unless something is found.</summary>
@@ -158,9 +158,16 @@ public sealed partial class AttemptHook
         if (string.IsNullOrWhiteSpace(prompt))
             return null;
 
-        var found = AttemptSearch.FindMixed(_store.LoadForSearch(), prompt, null, ProjectEnvironment.Read(_store.ProjectRoot));
-        _usage.Record(PromptTool, Clean(prompt, MaxPromptLogged), found, ok: true);
-        return found == AttemptSearch.NoResults ? null : Context("UserPromptSubmit", PromptHeader, found);
+        var found = Search(prompt, null);
+        _usage.Record(PromptTool, Clean(prompt, MaxPromptLogged), found.Text, ok: true, Text(input, "session_id"), null, found.Shown);
+        return found.Text == AttemptSearch.NoResults ? null : Context("UserPromptSubmit", PromptHeader, found.Text);
+    }
+
+    private SearchResult Search(string? task, string? error)
+    {
+        var all = _store.LoadForSearch();
+        var environment = ProjectEnvironment.ReadFor(_store.ProjectRoot, all.Select(r => r.Record));
+        return AttemptSearch.FindDetailed(all, task, error, environment, _store.ProjectRoot);
     }
 
     private static string Context(string eventName, string header, string found) => new JsonObject
@@ -212,8 +219,9 @@ public sealed partial class AttemptHook
     /// <summary>Error signatures that have a WORKED record of mine at the current versions.</summary>
     private HashSet<string> KnownSignatures()
     {
-        var environment = ProjectEnvironment.Read(_store.ProjectRoot);
-        return AttemptSearch.Current(_store.LoadAll())
+        var mine = _store.LoadAll();
+        var environment = ProjectEnvironment.ReadFor(_store.ProjectRoot, mine);
+        return AttemptSearch.Current(mine)
             .Where(r => r.Outcome == AttemptOutcome.Worked
                 && ConditionChecker.Evaluate(r.Conditions, environment).Status != ConditionStatus.Changed)
             .Select(r => r.ErrorSignature)

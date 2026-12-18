@@ -32,7 +32,7 @@ public class PromptHookTests
         var lines = output.GetProperty("additionalContext").GetString()!.Split('\n');
         Assert.Equal(AttemptHook.PromptHeader, lines[0]);
         Assert.Contains("WORKED x1", lines[1]);
-        Assert.EndsWith(AttemptSearch.ApplyWorked, lines[1]);
+        Assert.EndsWith(AttemptSearch.TryWorked, lines[1]);
     }
 
     [Theory]

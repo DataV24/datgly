@@ -56,6 +56,52 @@ public static class AttemptReport
             $"average responseChars: {average.ToString("0.0", CultureInfo.InvariantCulture)}",
             $"hook prompts seen: {prompts.Count} (with results: {prompts.Count(p => p.Results > 0)})",
             $"hook failures seen: {failures.Count} (with results: {failures.Count(f => f.Results > 0)})",
-            $"stop reminders: {reminders.Count} (followed by log_attempt: {answered})");
+            $"stop reminders: {reminders.Count} (followed by log_attempt: {answered})",
+            WarningLine(usage),
+            $"records shown more than once: {ShownMoreThanOnce(usage)}");
     }
+
+    public sealed record WarningCounts(int Total, int FailedAgain, int NoRepeat, int NoSignal);
+
+    /// <summary>
+    /// Each record a hook showed in a session counts once. With no error signature it is "no signal". If a later
+    /// shell failure in the same session has its signature, the warning did not prevent it; otherwise there was no repeat
+    /// (a session still open counts as no repeat until then).
+    /// </summary>
+    public static WarningCounts Warnings(IReadOnlyList<UsageEntry> usage)
+    {
+        var firstShown = new Dictionary<(string Session, string Id), (DateTimeOffset Time, string? Signature)>();
+        foreach (var u in usage.Where(u => u.Shown is { Count: > 0 }).OrderBy(u => u.Time))
+            foreach (var s in u.Shown!)
+                firstShown.TryAdd((u.Session ?? "", s.Id), (u.Time, s.Signature));
+
+        var failures = usage
+            .Where(u => u.Tool == AttemptHook.FailureTool && u.Signature is not null)
+            .ToLookup(u => u.Session ?? "");
+
+        int failedAgain = 0, noRepeat = 0, noSignal = 0;
+        foreach (var ((session, _), (time, signature)) in firstShown)
+        {
+            if (signature is null)
+                noSignal++;
+            else if (failures[session].Any(f => f.Time > time && f.Signature == signature))
+                failedAgain++;
+            else
+                noRepeat++;
+        }
+        return new WarningCounts(firstShown.Count, failedAgain, noRepeat, noSignal);
+    }
+
+    private static string WarningLine(IReadOnlyList<UsageEntry> usage)
+    {
+        var w = Warnings(usage);
+        return $"hook warnings: {w.Total} (did not prevent the failure: {w.FailedAgain}, no repeat: {w.NoRepeat}, no signal: {w.NoSignal})";
+    }
+
+    /// <summary>Records that hooks showed in more than one hook call.</summary>
+    public static int ShownMoreThanOnce(IReadOnlyList<UsageEntry> usage) =>
+        usage.Where(u => u.Shown is { Count: > 0 })
+            .SelectMany(u => u.Shown!.Select(s => s.Id).Distinct(StringComparer.OrdinalIgnoreCase))
+            .GroupBy(id => id, StringComparer.OrdinalIgnoreCase)
+            .Count(g => g.Count() > 1);
 }

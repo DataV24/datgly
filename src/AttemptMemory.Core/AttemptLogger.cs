@@ -21,7 +21,7 @@ public sealed class AttemptLogger(AttemptStore store, Func<string, SourceInfo> r
     public string Log(LogRequest request)
     {
         var outcome = ParseOutcome(request.Outcome);
-        var environment = ProjectEnvironment.Read(store.ProjectRoot);
+        var environment = ProjectEnvironment.Read(store.ProjectRoot, ProjectEnvironment.NamesSdk(request.Conditions ?? []));
         var conditions = MeasureConditions(request.Conditions ?? [], environment);
         var source = readSource(store.ProjectRoot);
 

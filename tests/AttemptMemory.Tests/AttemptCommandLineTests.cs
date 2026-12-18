@@ -69,7 +69,7 @@ public class AttemptCommandLineTests
 
         Assert.Equal(3, lines.Length);
         Assert.Equal($"[{newer}] WORKED x1 | VALID (no version check) | Use one shared connection | cause: No writer contention | goal: Fix SQLite lock", lines[0]);
-        Assert.Equal($"[{older}] FAILED x1 | CHANGED ({Sqlite} 9.0.4->10.0.1) | Set busy timeout | cause: Second connection ignores it | goal: Fix SQLite lock", lines[1]);
+        Assert.Equal($"[{older}] FAILED 1 report | CHANGED ({Sqlite} 9.0.4->10.0.1) | Set busy timeout | cause: Second connection ignores it | goal: Fix SQLite lock", lines[1]);
         Assert.Equal("total: 2 records", lines[2]);
     }
 
@@ -108,6 +108,8 @@ public class AttemptCommandLineTests
             "average responseChars: 23.8",
             "hook prompts seen: 0 (with results: 0)\nhook failures seen: 2 (with results: 1)",
             "stop reminders: 2 (followed by log_attempt: 1)",
+            "hook warnings: 0 (did not prevent the failure: 0, no repeat: 0, no signal: 0)",
+            "records shown more than once: 0",
             "remote records: none",
             "last fetch: never");
         Assert.Equal(expected, Run(p.Root, "--stats").ReplaceLineEndings("\n"));
@@ -125,6 +127,8 @@ public class AttemptCommandLineTests
             "average responseChars: 0.0",
             "hook prompts seen: 0 (with results: 0)\nhook failures seen: 0 (with results: 0)",
             "stop reminders: 0 (followed by log_attempt: 0)",
+            "hook warnings: 0 (did not prevent the failure: 0, no repeat: 0, no signal: 0)",
+            "records shown more than once: 0",
             "remote records: none",
             "last fetch: never"), Run(p.Root, "--stats").ReplaceLineEndings("\n"));
     }

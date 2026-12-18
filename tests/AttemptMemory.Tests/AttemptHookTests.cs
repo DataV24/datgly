@@ -60,7 +60,7 @@ public class AttemptHookTests
         var lines = output.GetProperty("additionalContext").GetString()!.Split('\n');
         Assert.Equal(2, lines.Length);
         Assert.Equal(AttemptHook.ContextHeader, lines[0]);
-        Assert.Equal($"[{id}] FAILED x1 | VALID | Add using Foo.Core | cause: Foo lives in another assembly | goal: Build the app", lines[1]);
+        Assert.Equal($"[{id}] FAILED 1 report | VALID | Add using Foo.Core | cause: Foo lives in another assembly | goal: Build the app", lines[1]);
     }
 
     [Fact]
