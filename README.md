@@ -64,7 +64,8 @@ Después abre una sesión nueva de Claude Code en ese proyecto. El script:
 - registra el MCP `attempts` con alcance local y `--project <tu proyecto>`;
 - agrega los tres hooks a `.claude/settings.local.json` sin borrar lo que ya tenga;
 - agrega `.attempts/` y `.claude/settings.local.json` a `.git/info/exclude`, sin tocar tu `.gitignore`;
-- agrega la regla de uso al final de `CLAUDE.md`, entre `<!-- attemptmemory:start -->` y `<!-- attemptmemory:end -->`;
+- guarda el idioma de los registros en `.attempts/config.json`: `-Language es` (por defecto `en`; si no lo pasas al reinstalar, se conserva);
+- agrega la regla de uso, que nombra ese idioma, al final de `CLAUDE.md`, entre `<!-- attemptmemory:start -->` y `<!-- attemptmemory:end -->`;
 - anota el proyecto en `%USERPROFILE%\.attemptmemory\projects.json`, para que `publish.ps1` lo actualice.
 
 Correrlo dos veces no duplica nada. Si `settings.local.json` no es JSON válido, o ya hay otro MCP llamado `attempts`, se detiene sin cambiar nada.
@@ -248,4 +249,8 @@ use them. Call mcp__attempts__find_attempts only to search for something
 specific. If something took 2 or more tries, call
 mcp__attempts__log_attempt when done. If they are not in your tool
 list, load them with tool search by name.
+For AttemptMemory, write goal, attempt, cause and search text in English.
+Never translate error messages.
 ```
+
+Cambia `English` por el idioma en que se escriben los pedidos en ese proyecto: la búsqueda compara palabras. Los mensajes de error no se traducen, así que la firma no depende del idioma.

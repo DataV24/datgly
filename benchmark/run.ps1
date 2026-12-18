@@ -6,7 +6,9 @@ param(
     [switch]$DryRun,
     [string]$Model = 'sonnet',
     [double]$MaxBudgetUsd = 1.0,
-    [int]$MaxTurns = 30
+    [int]$MaxTurns = 30,
+    # The prompts are in Spanish, so the records are too.
+    [string]$Language = 'es'
 )
 
 $ErrorActionPreference = 'Stop'
@@ -201,7 +203,7 @@ foreach ($n in $Task) {
             Write-Host "`n=== tarea $n, $($item.Label) ===" -ForegroundColor Cyan
             Write-Host "copiar traplab (solo Task$($n)Tests.cs) a $project; git init + commit"
             if ($mode -eq 'con') { Write-Host "copiar $seedRecords a $project\.attempts\records" }
-            if ($mode -ne 'sin') { Write-Host "agregar la regla de uso a $project\CLAUDE.md" }
+            if ($mode -ne 'sin') { Write-Host "agregar la regla de uso ($Language) a $project\CLAUDE.md y $project\.attempts\config.json" }
             Write-Host "settings.json:`n$(Get-SettingsJson $mode $project)"
             Write-Host "mcp.json:`n$(Get-McpJson $mode $project)"
             $shown = $arguments | ForEach-Object { if ($_ -match '[\s()*]') { "'$_'" } else { $_ } }
@@ -214,7 +216,9 @@ foreach ($n in $Task) {
         New-Item -ItemType Directory -Force $run, $rawDir | Out-Null
         Copy-Traplab $project $n
         if ($mode -ne 'sin') {
-            Write-Text (Join-Path $project 'CLAUDE.md') (($AmRule -join "`n") + "`n")
+            # What install.ps1 -Language writes, without registering anything outside this folder.
+            Write-Text (Join-Path $project 'CLAUDE.md') (((@($AmRule) + @(Get-LanguageRule $Language)) -join "`n") + "`n")
+            Set-ProjectLanguage $project $Language
         }
         $ErrorActionPreference = 'Continue'
         git -C $project init -q

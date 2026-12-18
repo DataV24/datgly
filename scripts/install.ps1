@@ -1,6 +1,10 @@
 # Installs AttemptMemory in a project folder. Running it again changes nothing.
 # Run: powershell -ExecutionPolicy Bypass -File scripts/install.ps1 -Project <folder>
-param([Parameter(Mandatory = $true)][string]$Project)
+param(
+    [Parameter(Mandatory = $true)][string]$Project,
+    # Language of goal, attempt and cause, such as es or en. Without it, the saved one is kept (en the first time).
+    [string]$Language
+)
 
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'common.ps1')
@@ -16,6 +20,10 @@ if (-not (Test-Path -LiteralPath $directory -PathType Container)) { Fail "Folder
 if ($directory -match '^[A-Za-z]:$') { Fail "Choose a project folder, not the root of a drive." }
 if (-not (Get-ClaudePath)) { Fail "claude was not found in PATH. Nothing was changed." }
 
+if (-not $Language) { $Language = Get-ProjectLanguage $directory }
+if (-not $Language) { $Language = $AmDefaultLanguage }
+$Language = $Language.ToLowerInvariant()
+if ($Language -notmatch '^[a-z]{2,3}$') { Fail "-Language takes a language code such as es or en, not '$Language'. Nothing was changed." }
 $settingsPath = Join-Path $directory '.claude\settings.local.json'
 $claudePath = Join-Path $directory 'CLAUDE.md'
 try { $settings = Read-Settings $settingsPath }
@@ -97,13 +105,19 @@ if ($git) {
 
 # 7. The rule in CLAUDE.md.
 $bytes = Read-Bytes $claudePath
-$new = Get-TextWithRule $bytes
-if ($null -eq $bytes -or (ConvertTo-Base64 $new) -cne (ConvertTo-Base64 $bytes)) {
+$new = Get-TextWithRule $bytes $Language
+if ((ConvertTo-Base64 $new) -cne (ConvertTo-Base64 $bytes)) {
     Set-TrackedFile $entry.claudeMd $claudePath $new
     Write-Host "Wrote the usage rule in $claudePath"
 }
 else { Write-Host "The usage rule is already in $claudePath" }
 Save-Projects $entries
+
+# 8. The language of the records.
+if ((Get-ProjectLanguage $directory) -cne $Language) {
+    Set-ProjectLanguage $directory $Language
+}
+Write-Host "Records are written in '$Language' (.attempts\config.json)"
 
 if (-not $git) {
     Write-Host "warning: $directory has no git (or git was not found): records will have no commit and no author." -ForegroundColor Yellow

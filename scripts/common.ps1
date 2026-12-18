@@ -17,6 +17,35 @@ $AmRule = @(
     'list, load them with tool search by name.'
 )
 
+# ---------- the language of the records ----------
+
+$AmDefaultLanguage = 'en'
+$AmLanguageNames = @{ de = 'German'; en = 'English'; es = 'Spanish'; fr = 'French'; it = 'Italian'; pt = 'Portuguese' }
+
+function Get-LanguageRule([string]$language) {
+    $name = $AmLanguageNames[$language]
+    if (-not $name) { $name = "the language with code '$language'" }
+    return @(
+        "For AttemptMemory, write goal, attempt, cause and search text in $name."
+        'Never translate error messages.'
+    )
+}
+
+# The language saved in a project, or $null.
+function Get-ProjectLanguage([string]$directory) {
+    $path = Join-Path $directory '.attempts\config.json'
+    if (-not (Test-Path -LiteralPath $path)) { return $null }
+    try { return ([System.IO.File]::ReadAllText($path) | ConvertFrom-Json).language }
+    catch { return $null }
+}
+
+function Set-ProjectLanguage([string]$directory, [string]$language) {
+    $folder = Join-Path $directory '.attempts'
+    New-Item -ItemType Directory -Force $folder | Out-Null
+    $json = ConvertTo-PrettyJson ([pscustomobject]@{ language = $language })
+    [System.IO.File]::WriteAllText((Join-Path $folder 'config.json'), $json + "`n", $AmUtf8)
+}
+
 # ---------- programs ----------
 
 # Runs a program with an argument string (no PowerShell argument parsing, which eats "--" in 5.1).
@@ -296,19 +325,26 @@ function Test-HasRule([string]$text) {
     return $flat.Contains(($AmRule -join ' '))
 }
 
-# Appends the block, leaving every existing byte as it was.
-function Get-TextWithRule($bytes) {
+# Writes the block: appends it, or rewrites the one already there. Every other byte stays.
+# Next to a hand-written rule the block only names the language, and English needs no block.
+function Get-TextWithRule($bytes, [string]$language = $AmDefaultLanguage) {
     $encoding = Get-ByteEncoding $bytes
     $text = ''
     if ($bytes) { $text = $encoding.GetString($bytes) }
     $eol = "`r`n"
     if ($text.Contains("`n") -and -not $text.Contains("`r`n")) { $eol = "`n" }
-    $add = (@($AmStart) + $AmRule + @($AmEnd)) -join $eol
     $block = [regex]::Match($text, [regex]::Escape($AmStart) + '[\s\S]*?' + [regex]::Escape($AmEnd))
-    if ($block.Success -and ($block.Value -replace "`r", '') -cne ($add -replace "`r", '')) {
+    $outside = $text
+    if ($block.Success) { $outside = $text.Remove($block.Index, $block.Length) }
+    $byHand = Test-HasRule $outside
+    $lines = @(Get-LanguageRule $language)
+    if (-not $byHand) { $lines = @($AmRule) + $lines }
+    $add = (@($AmStart) + $lines + @($AmEnd)) -join $eol
+    if ($block.Success) {
+        if (($block.Value -replace "`r", '') -ceq ($add -replace "`r", '')) { return , [byte[]]$bytes }
         return , [byte[]]$encoding.GetBytes($text.Remove($block.Index, $block.Length).Insert($block.Index, $add))
     }
-    if (Test-HasRule $text) { return , [byte[]]$bytes }
+    if ($byHand -and $language -eq $AmDefaultLanguage) { return , [byte[]]$bytes }
     $add += $eol
     if ($text) {
         if (-not $text.EndsWith("`n")) { $add = $eol + $add }

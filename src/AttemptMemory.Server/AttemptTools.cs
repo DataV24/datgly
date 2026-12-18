@@ -26,7 +26,7 @@ public sealed class AttemptTools(AttemptStore store, AttemptLogger logger, Attem
     }
 
     [McpServerTool(Name = "log_attempt", Destructive = false, Idempotent = false, OpenWorld = false)]
-    [Description("Log an attempt that failed after 2 or more tries, or the fix that finally worked. When a fix works, log it as worked with the concrete change in attempt (which file, what changed), in addition to the failed attempt, both with the same error. Write in English. In conditions pass only the names of packages that affect the result, or @framework; the server reads the versions. Use replaces when a new fix supersedes a record, and confirms when a retry failed again.")]
+    [Description("Log an attempt that failed after 2 or more tries, or the fix that finally worked. When a fix works, log it as worked with the concrete change in attempt (which file, what changed), in addition to the failed attempt, both with the same error. Do not log what AttemptMemory already showed you. Write goal, attempt and cause in the language the project's instructions name, or else English; never translate error messages. In conditions pass only the names of packages that affect the result, or @framework; the server reads the versions. Use replaces when a new fix supersedes a record, and confirms when a retry failed again.")]
     public string LogAttempt(
         [Description("What you were trying to achieve. Max 120 chars.")] string goal,
         [Description("What you tried. Max 160 chars.")] string attempt,

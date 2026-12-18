@@ -92,6 +92,13 @@ if ($entry.exclude) {
     if ($remove.Count -gt 0) { Write-Host "Removed $($remove -join ', ') from $($entry.exclude.path)" }
 }
 
+# The language setting is ours; the records are not. An .attempts folder left empty goes too.
+$attempts = Join-Path $directory '.attempts'
+Remove-Item -LiteralPath (Join-Path $attempts 'config.json') -Force -ErrorAction SilentlyContinue
+if ((Test-Path -LiteralPath $attempts) -and -not (Get-ChildItem -LiteralPath $attempts -Force)) {
+    Remove-Item -LiteralPath $attempts -Force
+}
+
 # 4. CLAUDE.md.
 $claudePath = Join-Path $directory 'CLAUDE.md'
 if (Restore-TrackedFile $entry.claudeMd $claudePath) {

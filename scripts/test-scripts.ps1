@@ -181,6 +181,34 @@ try {
         Assert ((Count-Text $md $AmStart) -eq 1 -and $text.StartsWith('# Mine') -and $text.EndsWith("- after`r`n")) 'other text changed'
     }
 
+    Test-Case 'the language is saved, written in the rule, and kept' {
+        $p = New-Folder 'language' -Git
+        $md = Join-Path $p 'CLAUDE.md'
+        $config = Join-Path $p '.attempts\config.json'
+        Assert ((Run-Script 'install.ps1' $p) -eq 0) "install failed: $script:output"
+        Assert ((Get-ProjectLanguage $p) -ceq 'en') 'en is not the default'
+        Assert ([System.IO.File]::ReadAllText($md).Contains('in English.')) 'the rule does not name English'
+        & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'install.ps1') -Project $p -Language es | Out-Null
+        Assert ((Get-ProjectLanguage $p) -ceq 'es') 'es was not saved'
+        Assert ((Run-Script 'install.ps1' $p) -eq 0) "reinstall failed: $script:output"
+        Assert ((Get-ProjectLanguage $p) -ceq 'es') 'a reinstall forgot the language'
+        Assert ([System.IO.File]::ReadAllText($md).Contains('in Spanish.')) 'the rule does not name Spanish'
+        Assert ((Count-Text $md $AmStart) -eq 1) 'CLAUDE.md block duplicated'
+        & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'install.ps1') -Project $p -Language 'no such' | Out-Null
+        Assert ($LASTEXITCODE -ne 0 -and (Get-ProjectLanguage $p) -ceq 'es') 'a bad code was accepted'
+        Assert ((Run-Script 'uninstall.ps1' $p) -eq 0) "uninstall failed: $script:output"
+        Assert (-not (Test-Path $config) -and -not (Test-Path $md)) 'something was left behind'
+    }
+
+    Test-Case 'next to a hand-written rule only the language is added' {
+        $p = New-Folder 'manual-es' -Git
+        $md = Join-Path $p 'CLAUDE.md'
+        Write-File $md ("- " + ($AmRule -join "`n  ") + "`n")
+        & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'install.ps1') -Project $p -Language es | Out-Null
+        Assert ((Count-Text $md $AmRule[0]) -eq 1) 'the rule was duplicated'
+        Assert ((Count-Text $md 'in Spanish.') -eq 1) 'the language was not added'
+    }
+
     Test-Case 'a folder without git installs with a warning' {
         $p = New-Folder 'plain folder'
         Assert ((Run-Script 'install.ps1' $p) -eq 0) "install failed: $script:output"
