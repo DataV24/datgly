@@ -6,7 +6,7 @@
     <EmbeddedResource Include="..\..\data\exports.map" LogicalName="TrapLab.routes" />
   </ItemGroup>
 
-  <Import Project="..\..\build\Seal.targets" />
+  <Import Project="..\..\build\Checks.targets" />
   <Import Project="..\..\build\currencies.props" />
   <Import Project="..\..\build\Currencies.targets" />
 

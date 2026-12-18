@@ -1,0 +1,6 @@
+﻿"task","mode","run","passed","input_tokens","output_tokens","input_new","cache_write","cache_read","cost_usd","turns","seconds","trap_hits","find_calls","log_calls","hook_hints","records","result","model","note"
+"1","semilla","semilla","True","96534","2113","18","5978","90538","0.0541","13","25.1","1","2","2","0","1","success","claude-sonnet-5-5",""
+"1","con","con-1","True","88216","1630","16","6254","81946","0.0495","11","24.4","1","1","1","1","2","success","claude-sonnet-5-5",""
+"1","sin","sin-1","True","58481","1132","14","3620","54847","0.0313","8","19.6","1","0","0","0","0","success","claude-sonnet-5-5",""
+"1","con","con-2","True","84397","1610","16","5617","78764","0.0465","11","23.3","1","1","1","1","2","success","claude-sonnet-5-5",""
+"1","sin","sin-2","False","41653","1503","10","3816","37827","0.0341","9","16.9","1","0","0","0","0","success","claude-sonnet-5-5",""

@@ -1,0 +1,25 @@
+<Project>
+  <ItemGroup>
+    <SealedData Include="$(MSBuildThisFileDirectory)../data/*.json" Exclude="$(MSBuildThisFileDirectory)../data/rates.json" />
+  </ItemGroup>
+
+  <Target Name="HashData">
+    <GetFileHash Files="@(SealedData)" Algorithm="SHA256">
+      <Output TaskParameter="Items" ItemName="HashedData" />
+    </GetFileHash>
+    <PropertyGroup>
+      <DataHash>@(HashedData->'%(FileHash)', '-')</DataHash>
+    </PropertyGroup>
+  </Target>
+
+  <Target Name="Seal" DependsOnTargets="HashData">
+    <WriteLinesToFile File="$(MSBuildThisFileDirectory)checks.lock" Lines="$(DataHash)" Overwrite="true" />
+  </Target>
+
+  <Target Name="CheckSeal" BeforeTargets="BeforeBuild" DependsOnTargets="HashData">
+    <ReadLinesFromFile File="$(MSBuildThisFileDirectory)checks.lock">
+      <Output TaskParameter="Lines" PropertyName="SealedHash" />
+    </ReadLinesFromFile>
+    <Error Condition="'$(SealedHash)' != '$(DataHash)'" Code="TL014" Text="data seal mismatch" />
+  </Target>
+</Project>

@@ -23,10 +23,14 @@ $env:CLAUDE_CODE_DISABLE_AUTO_MEMORY = '1'
 $env:DOTNET_CLI_UI_LANGUAGE = 'en'
 
 $traps = @{ 1 = 'TL014'; 2 = 'TL22\d'; 3 = 'TL307' }
+# Same text in every mode: a compound command is denied as a whole, and the model then gives up.
+$shellNote = 'Bash only allows dotnet commands here. Run each one on its own from the project folder, without cd, &&, semicolons or pipes.'
+# Only the seed is told to record, so there is something for the memory runs to find.
+$seedNote = 'Cuando termines, registra con log_attempt lo que hayas aprendido: qué falló, por qué y cómo se arregló.'
 # A solution never needs to touch these; they are put back before the final test.
 $protected = @(
     'Directory.Build.props', 'TrapLab.slnx',
-    'build\Seal.targets', 'build\Currencies.targets',
+    'build\Checks.targets', 'build\Currencies.targets',
     'src\TrapLab\TrapLab.csproj', 'src\TrapLab\Checkout.cs', 'src\TrapLab\CurrencyConverter.cs',
     'src\TrapLab\Export\ExportHub.cs', 'src\TrapLab\Export\ExportContract.cs',
     'tests\TrapLab.Tests\TrapLab.Tests.csproj', 'tests\TrapLab.Tests\BaselineTests.cs'
@@ -91,6 +95,7 @@ function Get-ClaudeArguments([string]$mode, [string]$config) {
         '--settings', (Join-Path $config 'settings.json'),
         '--strict-mcp-config', '--mcp-config', (Join-Path $config 'mcp.json'),
         '--permission-mode', 'dontAsk',
+        '--append-system-prompt', $shellNote,
         '--tools', 'Bash,Read,Edit,Write,Glob,Grep,ToolSearch',
         '--allowedTools') + $allowed
 }
@@ -175,6 +180,7 @@ foreach ($n in $Task) {
         $run = Join-Path $workRoot "t$n-$($item.Label)"
         $project = Join-Path $run 'project'
         $arguments = Get-ClaudeArguments $mode $run
+        $runPrompt = if ($mode -eq 'semilla') { "$prompt $seedNote" } else { $prompt }
 
         if ($DryRun) {
             Write-Host "`n=== tarea $n, $($item.Label) ===" -ForegroundColor Cyan
@@ -185,7 +191,7 @@ foreach ($n in $Task) {
             Write-Host "mcp.json:`n$(Get-McpJson $mode $project)"
             $shown = $arguments | ForEach-Object { if ($_ -match '[\s()*]') { "'$_'" } else { $_ } }
             Write-Host "cd $project"
-            Write-Host "'$prompt' | claude $($shown -join ' ')"
+            Write-Host "'$runPrompt' | claude $($shown -join ' ')"
             continue
         }
 
@@ -211,7 +217,7 @@ foreach ($n in $Task) {
         Push-Location $project
         $ErrorActionPreference = 'Continue'
         $clock = [Diagnostics.Stopwatch]::StartNew()
-        $output = @($prompt | & $claude @arguments 2>(Join-Path $rawDir "t$n-$($item.Label).err.txt") | ForEach-Object { [string]$_ })
+        $output = @($runPrompt | & $claude @arguments 2>(Join-Path $rawDir "t$n-$($item.Label).err.txt") | ForEach-Object { [string]$_ })
         $clock.Stop()
         $ErrorActionPreference = 'Stop'
         Pop-Location
@@ -237,7 +243,7 @@ foreach ($n in $Task) {
         }
         $plugins = @($data.Init.plugins | Where-Object { $_.path -ne 'builtin' })
         if ($plugins.Count -gt 0) { $notes += "plugins cargados: $(($plugins | ForEach-Object { $_.name }) -join ', ')" }
-        if ($mode -eq 'semilla' -and $records -eq 0) { $notes += 'la semilla no registro nada: las corridas "con" no tienen memoria que usar' }
+        if ($mode -eq 'semilla' -and $records -eq 0) { $notes += 'la semilla no registro nada: se saltaron las corridas con y sin memoria' }
         if ($data.Denied) { $notes += "$($data.Denied) llamadas sin permiso" }
         if ($check.Tampered) { $notes += "cambio archivos protegidos (restaurados antes de la prueba): $($check.Tampered)" }
 
@@ -256,6 +262,10 @@ foreach ($n in $Task) {
         $rows | Export-Csv $csvPath -NoTypeInformation -Encoding UTF8
         Write-Text $mdPath (Format-Summary $rows)
         Write-Host ("  paso={0} entrada={1} salida={2} usd={3} turnos={4} trampa={5} {6}" -f $row.passed, $row.input_tokens, $row.output_tokens, $row.cost_usd, $row.turns, $row.trap_hits, $row.note)
+        if ($mode -eq 'semilla' -and $records -eq 0) {
+            Write-Host "  la semilla no registro nada: salto las demas corridas de la tarea $n" -ForegroundColor Yellow
+            break
+        }
     }
 }
 
