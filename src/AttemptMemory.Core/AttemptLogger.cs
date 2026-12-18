@@ -1,0 +1,121 @@
+namespace AttemptMemory.Core;
+
+/// <summary>What the agent sends to log_attempt. The agent names things; the server measures versions, commit and author.</summary>
+public sealed record LogRequest(
+    string? Goal,
+    string? Attempt,
+    string? Outcome,
+    string? Cause,
+    IReadOnlyList<string>? Conditions = null,
+    IReadOnlyList<string>? Files = null,
+    string? Error = null,
+    string? Confirms = null,
+    string? Replaces = null);
+
+/// <summary>Commit and author measured by the server.</summary>
+public sealed record SourceInfo(string? Commit, string Author);
+
+public sealed class AttemptLogger(AttemptStore store, Func<string, SourceInfo> readSource, string? homePath = null)
+{
+    /// <summary>Validates, measures, filters and saves. Returns "logged xxxxxxxx".</summary>
+    public string Log(LogRequest request)
+    {
+        var outcome = ParseOutcome(request.Outcome);
+        var environment = ProjectEnvironment.Read(store.ProjectRoot);
+        var conditions = MeasureConditions(request.Conditions ?? [], environment);
+        var source = readSource(store.ProjectRoot);
+
+        var record = new AttemptRecord
+        {
+            Goal = request.Goal?.Trim() ?? "",
+            Attempt = request.Attempt?.Trim() ?? "",
+            Outcome = outcome,
+            Cause = request.Cause?.Trim() ?? "",
+            Conditions = conditions,
+            Files = (request.Files ?? []).Select(f => f.Trim()).Where(f => f.Length > 0).Distinct().ToList(),
+            ErrorSignature = string.IsNullOrWhiteSpace(request.Error) ? null : ErrorSignature.Create(request.Error),
+            Commit = source.Commit,
+            Author = string.IsNullOrWhiteSpace(source.Author) ? "unknown" : source.Author,
+            CreatedAt = DateTimeOffset.UtcNow,
+        };
+
+        SecretFilter.Check(record);
+        record = SecretFilter.RedactHome(record, homePath);
+        record.Validate();
+
+        // Resolve references last: they read the store, and the cheap checks above should fail first.
+        record = record with
+        {
+            Confirms = string.IsNullOrWhiteSpace(request.Confirms) ? null : store.ResolveShortId(request.Confirms),
+            Replaces = string.IsNullOrWhiteSpace(request.Replaces) ? null : store.ResolveShortId(request.Replaces),
+        };
+
+        store.Save(record);
+        return $"logged {record.ShortId}";
+    }
+
+    private static AttemptOutcome ParseOutcome(string? value) => value?.Trim().ToLowerInvariant() switch
+    {
+        "failed" => AttemptOutcome.Failed,
+        "partial" => AttemptOutcome.Partial,
+        "worked" => AttemptOutcome.Worked,
+        _ => throw new AttemptValidationException("outcome must be failed, partial or worked."),
+    };
+
+    private static Dictionary<string, string> MeasureConditions(IReadOnlyList<string> names, Dictionary<string, string> environment)
+    {
+        var cleaned = names.Select(n => n.Trim()).Where(n => n.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        if (cleaned.Count > AttemptRecord.MaxConditions)
+            throw new AttemptValidationException($"conditions has {cleaned.Count} entries; max is {AttemptRecord.MaxConditions}.");
+
+        var result = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var name in cleaned)
+        {
+            if (name.Any(char.IsWhiteSpace) || name.Contains('=') || name.IndexOf('@', 1) > 0)
+                throw new AttemptValidationException($"condition '{name}': pass only the package name; the server reads the version.");
+
+            var key = environment.Keys.FirstOrDefault(k => string.Equals(k, name, StringComparison.OrdinalIgnoreCase));
+            if (key is null)
+            {
+                var closest = Closest(name, environment.Keys, 3);
+                var hint = closest.Count == 0 ? "the project has no packages." : "closest: " + string.Join(", ", closest) + ".";
+                throw new AttemptValidationException($"condition '{name}' is not in this project; {hint}");
+            }
+            result[key] = environment[key];
+        }
+        return result;
+    }
+
+    private static List<string> Closest(string name, IEnumerable<string> candidates, int take)
+    {
+        var target = name.ToLowerInvariant();
+        return candidates
+            // Edit distance relative to length, so a long name that differs by a prefix ranks above a short unrelated one.
+            .Select(c => (Name: c, Distance: c.Contains(name, StringComparison.OrdinalIgnoreCase)
+                ? -1.0
+                : Levenshtein(target, c.ToLowerInvariant()) / (double)Math.Max(target.Length, c.Length)))
+            .OrderBy(x => x.Distance)
+            .ThenBy(x => x.Name, StringComparer.Ordinal)
+            .Take(take)
+            .Select(x => x.Name)
+            .ToList();
+    }
+
+    private static int Levenshtein(string a, string b)
+    {
+        var prev = new int[b.Length + 1];
+        var curr = new int[b.Length + 1];
+        for (var j = 0; j <= b.Length; j++) prev[j] = j;
+        for (var i = 1; i <= a.Length; i++)
+        {
+            curr[0] = i;
+            for (var j = 1; j <= b.Length; j++)
+            {
+                var cost = a[i - 1] == b[j - 1] ? 0 : 1;
+                curr[j] = Math.Min(Math.Min(curr[j - 1] + 1, prev[j] + 1), prev[j - 1] + cost);
+            }
+            (prev, curr) = (curr, prev);
+        }
+        return prev[b.Length];
+    }
+}

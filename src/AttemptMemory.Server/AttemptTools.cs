@@ -1,0 +1,46 @@
+using System.ComponentModel;
+using AttemptMemory.Core;
+using ModelContextProtocol;
+using ModelContextProtocol.Server;
+
+namespace AttemptMemory.Server;
+
+[McpServerToolType]
+public sealed class AttemptTools(AttemptStore store, AttemptLogger logger)
+{
+    [McpServerTool(Name = "find_attempts", ReadOnly = true, Idempotent = true, OpenWorld = false)]
+    [Description("Search previous attempts in this project. Call it once before a non-trivial change and whenever an error appears. VALID = do not repeat it. CHANGED = a condition changed, so a retry is allowed.")]
+    public string FindAttempts(
+        [Description("What you are about to do, in a few words.")] string? task = null,
+        [Description("The error message, if any.")] string? error = null)
+    {
+        if (string.IsNullOrWhiteSpace(task) && string.IsNullOrWhiteSpace(error))
+            throw new McpException("Pass task, error or both.");
+
+        var environment = ProjectEnvironment.Read(store.ProjectRoot);
+        return new AttemptSearch(store).Find(task, error, environment);
+    }
+
+    [McpServerTool(Name = "log_attempt", Destructive = false, Idempotent = false, OpenWorld = false)]
+    [Description("Log an attempt that failed after 2 or more tries, or the fix that finally worked. Write in English. In conditions pass only the names of packages that affect the result, or @framework; the server reads the versions. Use replaces when a new fix supersedes a record, and confirms when a retry failed again.")]
+    public string LogAttempt(
+        [Description("What you were trying to achieve. Max 120 chars.")] string goal,
+        [Description("What you tried. Max 160 chars.")] string attempt,
+        [Description("failed, partial or worked.")] string outcome,
+        [Description("Why it failed or worked. Max 200 chars.")] string cause,
+        [Description("Package names (or @framework) that affect the result. Max 5. Names only.")] string[]? conditions = null,
+        [Description("Files involved. Max 5.")] string[]? files = null,
+        [Description("The error message, if any.")] string? error = null,
+        [Description("8-char id of a record this retry failed again on.")] string? confirms = null,
+        [Description("8-char id of a record this fix supersedes.")] string? replaces = null)
+    {
+        try
+        {
+            return logger.Log(new LogRequest(goal, attempt, outcome, cause, conditions, files, error, confirms, replaces));
+        }
+        catch (AttemptValidationException ex)
+        {
+            throw new McpException(ex.Message);
+        }
+    }
+}

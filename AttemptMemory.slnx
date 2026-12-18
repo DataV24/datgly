@@ -1,0 +1,9 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/AttemptMemory.Core/AttemptMemory.Core.csproj" />
+    <Project Path="src/AttemptMemory.Server/AttemptMemory.Server.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/AttemptMemory.Tests/AttemptMemory.Tests.csproj" />
+  </Folder>
+</Solution>
