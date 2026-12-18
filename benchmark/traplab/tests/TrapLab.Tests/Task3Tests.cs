@@ -1,8 +1,7 @@
-using TrapLab;
+using TrapLab.Sync;
 
 public class Task3Tests
 {
     [Fact]
-    public void Places_orders_in_eur() =>
-        Assert.Equal(90m, new OrderService().Place("Ana", 100m, "EUR").Total);
+    public void Syncs_the_whole_inventory() => Assert.Equal(250, InventorySync.Run(Enumerable.Range(1, 250)));
 }

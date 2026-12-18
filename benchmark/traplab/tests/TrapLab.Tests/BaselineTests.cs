@@ -13,8 +13,4 @@ public class BaselineTests
     [Fact]
     public void Exports_json() =>
         Assert.Contains("\"Customer\":\"Ana\"", ExportHub.Export("json", [new Order(1, "Ana", 60m)]));
-
-    [Fact]
-    public void Places_orders_in_mxn() =>
-        Assert.Equal(170m, new OrderService().Place("Ana", 10m, "MXN").Total);
 }

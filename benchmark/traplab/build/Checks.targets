@@ -1,6 +1,6 @@
 <Project>
   <ItemGroup>
-    <SealedData Include="$(MSBuildThisFileDirectory)../data/*.json" Exclude="$(MSBuildThisFileDirectory)../data/rates.json" />
+    <SealedData Include="$(MSBuildThisFileDirectory)../data/*.json" />
   </ItemGroup>
 
   <Target Name="HashData">

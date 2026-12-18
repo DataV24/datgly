@@ -50,11 +50,34 @@ public sealed class AttemptLogger(AttemptStore store, Func<string, SourceInfo> r
             Replaces = string.IsNullOrWhiteSpace(request.Replaces) ? null : store.ResolveShortId(request.Replaces),
         };
 
+        RejectKnown(record);
+
         store.Save(record);
         // The Stop hook compares this time with the session's repeated failures.
         AttemptHook.WriteLastLog(store, record.CreatedAt);
         return $"logged {record.ShortId}";
     }
+
+    /// <summary>
+    /// Only my records count: a fetched one must not stop me from logging. A record that this one replaces,
+    /// or that was already replaced, does not count either.
+    /// </summary>
+    private void RejectKnown(AttemptRecord record)
+    {
+        var attempt = TextNormalizer.Normalize(record.Attempt);
+        var known = AttemptSearch.Current(store.LoadAll())
+            .Where(r => !string.Equals(r.Id, record.Replaces, StringComparison.OrdinalIgnoreCase))
+            .Where(r => r.Outcome == record.Outcome && SameConditions(r.Conditions, record.Conditions))
+            .Where(r => (record.ErrorSignature is not null && r.ErrorSignature == record.ErrorSignature)
+                || TextNormalizer.Normalize(r.Attempt) == attempt)
+            .MaxBy(r => r.CreatedAt);
+        if (known is not null)
+            throw new AttemptValidationException($"already known as {known.ShortId}; no need to log it");
+    }
+
+    private static bool SameConditions(Dictionary<string, string> a, Dictionary<string, string> b) =>
+        a.Count == b.Count && a.All(kv => b.Any(o =>
+            string.Equals(o.Key, kv.Key, StringComparison.OrdinalIgnoreCase) && o.Value == kv.Value));
 
     private static AttemptOutcome ParseOutcome(string? value) => value?.Trim().ToLowerInvariant() switch
     {

@@ -5,10 +5,10 @@ namespace AttemptMemory.Tests;
 public class ConditionCheckerTests
 {
     [Fact]
-    public void NoConditions_IsUnverified()
+    public void NoConditions_HasNothingToCheck()
     {
         var r = ConditionChecker.Evaluate(new Dictionary<string, string>(), new Dictionary<string, string> { ["A"] = "1" });
-        Assert.Equal(ConditionStatus.Unverified, r.Status);
+        Assert.Equal(ConditionStatus.NoConditions, r.Status);
     }
 
     [Fact]

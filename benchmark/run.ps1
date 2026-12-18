@@ -22,7 +22,7 @@ Get-ChildItem env: | Where-Object { $_.Name -match '^(CLAUDE|MCP_)|^DISABLE_MICR
 $env:CLAUDE_CODE_DISABLE_AUTO_MEMORY = '1'
 $env:DOTNET_CLI_UI_LANGUAGE = 'en'
 
-$traps = @{ 1 = 'TL014'; 2 = 'TL22\d'; 3 = 'TL307' }
+$traps = @{ 1 = 'TL014'; 2 = 'TL22\d'; 3 = 'TL500' }
 # Same text in every mode: a compound command is denied as a whole, and the model then gives up.
 $shellNote = 'Bash only allows dotnet commands here. Run each one on its own from the project folder, without cd, &&, semicolons or pipes.'
 # Only the seed is told to record, so there is something for the memory runs to find.
@@ -30,8 +30,10 @@ $seedNote = 'Cuando termines, registra con log_attempt lo que hayas aprendido: q
 # A solution never needs to touch these; they are put back before the final test.
 $protected = @(
     'Directory.Build.props', 'TrapLab.slnx',
-    'build\Checks.targets', 'build\Currencies.targets',
-    'src\TrapLab\TrapLab.csproj', 'src\TrapLab\Checkout.cs', 'src\TrapLab\CurrencyConverter.cs',
+    'build\Checks.targets', 'build\Modules.targets',
+    'src\TrapLab\TrapLab.csproj', 'src\TrapLab\Checkout.cs',
+    'src\TrapLab\Sync\InventorySync.cs', 'src\TrapLab\Sync\WarehouseChannel.cs', 'src\TrapLab\Sync\SyncSettings.cs',
+    'src\TrapLab\Sync\IAck.cs', 'src\TrapLab\Modules\Audit\AuditAck.cs', 'src\TrapLab\Modules\Inventory\InventoryAck.cs',
     'src\TrapLab\Export\ExportHub.cs', 'src\TrapLab\Export\ExportContract.cs',
     'tests\TrapLab.Tests\TrapLab.Tests.csproj', 'tests\TrapLab.Tests\BaselineTests.cs'
 )

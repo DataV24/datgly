@@ -148,7 +148,8 @@ public class AttemptHookTests
         Assert.Equal("block", doc.RootElement.GetProperty("decision").GetString());
         Assert.Equal(
             "This session hit the same error 2 times (src/App/Program.cs(12,5): error CS0246: The type or namespace name 'Foo' could not be found). " +
-            "If it took 2 or more tries to fix, call mcp__attempts__log_attempt now; otherwise finish.",
+            "If it took 2 or more tries to fix, call mcp__attempts__log_attempt now: log the failed attempt and, " +
+            "if a fix worked, also log it as worked with the concrete change in attempt (which file, what changed). Otherwise finish.",
             doc.RootElement.GetProperty("reason").GetString());
 
         // Asked once: a later Stop in the same session stays quiet, and other sessions never had 2 failures.

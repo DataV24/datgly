@@ -68,7 +68,7 @@ public class AttemptCommandLineTests
         var lines = Run(p.Root, "--list").Split('\n').Select(l => l.TrimEnd('\r')).ToArray();
 
         Assert.Equal(3, lines.Length);
-        Assert.Equal($"[{newer}] WORKED x1 | UNVERIFIED | Use one shared connection | cause: No writer contention | goal: Fix SQLite lock", lines[0]);
+        Assert.Equal($"[{newer}] WORKED x1 | VALID (no version check) | Use one shared connection | cause: No writer contention | goal: Fix SQLite lock", lines[0]);
         Assert.Equal($"[{older}] FAILED x1 | CHANGED ({Sqlite} 9.0.4->10.0.1) | Set busy timeout | cause: Second connection ignores it | goal: Fix SQLite lock", lines[1]);
         Assert.Equal("total: 2 records", lines[2]);
     }

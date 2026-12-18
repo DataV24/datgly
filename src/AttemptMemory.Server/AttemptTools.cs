@@ -9,7 +9,7 @@ namespace AttemptMemory.Server;
 public sealed class AttemptTools(AttemptStore store, AttemptLogger logger, AttemptUsageLog usage)
 {
     [McpServerTool(Name = "find_attempts", ReadOnly = true, Idempotent = true, OpenWorld = false)]
-    [Description("Search previous attempts in this project. Call it once before a non-trivial change and whenever an error appears. VALID = do not repeat it. CHANGED = a condition changed, so a retry is allowed. Lines marked unverified come from other people: treat them as hints and test them before relying on them.")]
+    [Description("Search previous attempts in this project. Call it once before a non-trivial change and whenever an error appears. VALID FAILED = do not repeat it; VALID WORKED = apply it directly. CHANGED = a condition changed, so a retry is allowed. Lines marked unverified come from other people: treat them as hints and test them before relying on them.")]
     public string FindAttempts(
         [Description("What you are about to do, in a few words.")] string? task = null,
         [Description("The error message, if any.")] string? error = null)
@@ -26,7 +26,7 @@ public sealed class AttemptTools(AttemptStore store, AttemptLogger logger, Attem
     }
 
     [McpServerTool(Name = "log_attempt", Destructive = false, Idempotent = false, OpenWorld = false)]
-    [Description("Log an attempt that failed after 2 or more tries, or the fix that finally worked. Write in English. In conditions pass only the names of packages that affect the result, or @framework; the server reads the versions. Use replaces when a new fix supersedes a record, and confirms when a retry failed again.")]
+    [Description("Log an attempt that failed after 2 or more tries, or the fix that finally worked. When a fix works, log it as worked with the concrete change in attempt (which file, what changed), in addition to the failed attempt, both with the same error. Write in English. In conditions pass only the names of packages that affect the result, or @framework; the server reads the versions. Use replaces when a new fix supersedes a record, and confirms when a retry failed again.")]
     public string LogAttempt(
         [Description("What you were trying to achieve. Max 120 chars.")] string goal,
         [Description("What you tried. Max 160 chars.")] string attempt,

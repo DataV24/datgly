@@ -1,0 +1,14 @@
+<Project>
+  <ItemGroup>
+    <Compile Remove="Modules/**/*.cs" />
+  </ItemGroup>
+
+  <Target Name="AddModules" BeforeTargets="BeforeCompile;CoreCompile">
+    <ReadLinesFromFile File="$(MSBuildThisFileDirectory)modules.txt">
+      <Output TaskParameter="Lines" ItemName="ShippedModule" />
+    </ReadLinesFromFile>
+    <ItemGroup>
+      <Compile Include="Modules/%(ShippedModule.Identity)/*.cs" />
+    </ItemGroup>
+  </Target>
+</Project>

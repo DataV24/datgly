@@ -6,6 +6,14 @@ public sealed class AttemptSearch(AttemptStore store)
     public const int MaxLines = 3;
     public const int MaxLineLength = 300;
     public const string NoResults = "0 attempts.";
+    public const string ApplyWorked = "Apply the WORKED fix directly; do not reproduce the failure first.";
+
+    /// <summary>My records that no other record of mine replaces.</summary>
+    public static List<AttemptRecord> Current(IReadOnlyCollection<AttemptRecord> mine)
+    {
+        var replaced = mine.Select(r => r.Replaces).OfType<string>().ToHashSet(StringComparer.OrdinalIgnoreCase);
+        return mine.Where(r => !replaced.Contains(r.Id)).ToList();
+    }
 
     /// <summary>Searches my records and the ones fetched from sources.</summary>
     public string Find(string? task, string? error, IReadOnlyDictionary<string, string> environment) =>
@@ -93,8 +101,17 @@ public sealed class AttemptSearch(AttemptStore store)
             .ThenByDescending(g => g.LastSeen)
             .Take(MaxLines);
 
-        // g) One line per group.
-        var lines = groups.Select(g => FormatLine(g.Latest.Record, g.Members, environment)).ToList();
+        // g) One line per group. The first WORKED line of mine that still applies says to use it right away.
+        //    Never for others' text: that would be an instruction coming from a stranger.
+        var told = false;
+        var lines = groups.Select(g =>
+        {
+            var apply = !told && !g.Latest.IsForeign
+                && g.Latest.Record.Outcome == AttemptOutcome.Worked
+                && ConditionChecker.Evaluate(g.Latest.Record.Conditions, environment).Status != ConditionStatus.Changed;
+            told |= apply;
+            return FormatLine(g.Latest.Record, g.Members, environment, apply ? " | " + ApplyWorked : "");
+        }).ToList();
         return lines.Count == 0 ? NoResults : string.Join('\n', lines);
     }
 
@@ -118,9 +135,9 @@ public sealed class AttemptSearch(AttemptStore store)
 
     /// <summary>
     /// The find_attempts line. Status is always measured against my project. A group made only of others'
-    /// records ends with "| unverified, from &lt;author&gt;"; that suffix is never cut.
+    /// records ends with "| unverified, from &lt;author&gt;". That suffix and <paramref name="ending"/> are never cut.
     /// </summary>
-    public static string FormatLine(AttemptRecord shown, IReadOnlyCollection<SearchRecord> members, IReadOnlyDictionary<string, string> environment)
+    public static string FormatLine(AttemptRecord shown, IReadOnlyCollection<SearchRecord> members, IReadOnlyDictionary<string, string> environment, string ending = "")
     {
         var authors = members.Select(m => m.Record.Author).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
         var count = $"x{members.Count}" + (authors.Count > 1 ? $", {authors.Count} authors" : "");
@@ -130,12 +147,12 @@ public sealed class AttemptSearch(AttemptStore store)
         {
             ConditionStatus.Valid => "VALID",
             ConditionStatus.Changed => $"CHANGED ({string.Join(", ", check.Changes)})",
-            _ => "UNVERIFIED",
+            _ => "VALID (no version check)",
         };
 
         var suffix = members.Count > 0 && members.All(m => m.IsForeign)
             ? $" | unverified, from {Shorten(string.Join(", ", authors), 60)}"
-            : "";
+            : ending;
 
         var body = $"[{shown.ShortId}] {shown.Outcome.ToString().ToUpperInvariant()} {count} | {status} | {Flat(shown.Attempt)} | cause: {Flat(shown.Cause)} | goal: {Flat(shown.Goal)}";
         return Shorten(body, MaxLineLength - suffix.Length) + suffix;

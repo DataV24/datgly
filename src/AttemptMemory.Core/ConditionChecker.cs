@@ -4,7 +4,7 @@ public enum ConditionStatus
 {
     Valid,
     Changed,
-    Unverified,
+    NoConditions,
 }
 
 public sealed record ConditionResult(ConditionStatus Status, IReadOnlyList<string> Changes);
@@ -15,7 +15,7 @@ public static class ConditionChecker
     public static ConditionResult Evaluate(IReadOnlyDictionary<string, string> conditions, IReadOnlyDictionary<string, string> environment)
     {
         if (conditions.Count == 0)
-            return new ConditionResult(ConditionStatus.Unverified, []);
+            return new ConditionResult(ConditionStatus.NoConditions, []);
 
         var changes = new List<string>();
         foreach (var (name, recorded) in conditions)

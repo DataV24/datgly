@@ -13,7 +13,9 @@ Ejemplo de respuesta de `find_attempts`:
 [3c9e0c2e] FAILED x1 | VALID | Set busy timeout to 5000 ms in the connection string | cause: Migrations open a second connection that ignores the timeout | goal: Fix SQLite database locked during migrations
 ```
 
-`VALID` significa que las versiones son las mismas que cuando falló: no lo repitas. `CHANGED (Paquete 9.0.4->10.0.1)` significa que algo cambió y se puede reintentar. `UNVERIFIED` significa que el registro no tiene condiciones.
+`VALID` significa que las versiones son las mismas que cuando falló: no lo repitas. `CHANGED (Paquete 9.0.4->10.0.1)` significa que algo cambió y se puede reintentar. `VALID (no version check)` significa que el registro no tiene condiciones, así que no hay versiones que comparar. La primera línea propia `WORKED` que siga siendo válida termina en `Apply the WORKED fix directly; do not reproduce the failure first.`
+
+`log_attempt` rechaza lo que ya se sabe (mismo error o mismo intento, mismo resultado y mismas condiciones) con `already known as <id>; no need to log it`.
 
 El agente solo nombra los paquetes que afectan el resultado. Las versiones, el commit, el autor y la firma del error los pone el servidor. Los textos tienen límite de largo, los registros con secretos se rechazan y la carpeta del usuario se cambia por `~`.
 
@@ -137,7 +139,7 @@ Ya no hace falta cerrar Claude Code: cada versión va a una carpeta nueva, así 
 Una regla en `CLAUDE.md` depende de que el agente se acuerde. Con dos hooks de Claude Code, la consulta y el recordatorio pasan solos. Los dos llaman al mismo .exe con `--hook`: lee el evento por stdin, no levanta MCP, responde en menos de 2 segundos y siempre sale con código 0. Si algo falla, avisa por stderr y no escribe nada en stdout, así que un error del hook nunca frena a Claude Code. Los hooks nunca registran intentos: `log_attempt` lo sigue llamando el agente, porque solo él sabe la causa.
 
 - **PostToolUseFailure** (solo `Bash` y `PowerShell`): cuando un comando falla, toma las líneas del error que nombran el problema (las que dicen error, exception, failed..., sin `Exit code N`), calcula la firma y busca igual que `find_attempts`. Si encuentra algo, se lo pasa a Claude como contexto, con la línea `AttemptMemory found previous attempts for this error:` y las líneas de `find_attempts`. Si no hay nada, no imprime nada y no gasta tokens. Además guarda la falla en `.attempts/session-failures.jsonl` (sesión, hora, firma, primera línea del error y el comando recortado a 120 caracteres, o `[hidden]` si parece un secreto) y borra las entradas de más de 7 días.
-- **Stop**: si en la sesión la misma firma apareció 2 o más veces y no hubo un `log_attempt` después de la última repetición (`log_attempt` anota su hora en `.attempts/last-log`), le pide a Claude que no se detenga todavía y que registre el intento si le costó 2 o más intentos. Lo pide una sola vez por firma y sesión (queda anotado en `.attempts/session-reminders.jsonl`), y nunca cuando Claude ya sigue por un hook de Stop (`stop_hook_active`).
+- **Stop**: si en la sesión la misma firma apareció 2 o más veces y no hubo un `log_attempt` después de la última repetición (`log_attempt` anota su hora en `.attempts/last-log`), le pide a Claude que no se detenga todavía y que registre el intento si le costó 2 o más intentos. No lo pide si un registro propio que sigue siendo válido ya tiene esa firma. Lo pide una sola vez por firma y sesión (queda anotado en `.attempts/session-reminders.jsonl`), y nunca cuando Claude ya sigue por un hook de Stop (`stop_hook_active`).
 
 ### Configurarlos
 

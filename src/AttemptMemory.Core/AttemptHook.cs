@@ -168,11 +168,12 @@ public sealed partial class AttemptHook
             .Select(r => r.Signature)
             .ToHashSet(StringComparer.Ordinal);
         var lastLog = ReadLastLog(_store);
+        var known = KnownSignatures();
 
         var repeated = ReadLines<SessionFailure>(FailuresPath)
             .Where(f => f.SessionId == sessionId)
             .GroupBy(f => f.Signature, StringComparer.Ordinal)
-            .Where(g => g.Count() >= 2 && !reminded.Contains(g.Key))
+            .Where(g => g.Count() >= 2 && !reminded.Contains(g.Key) && !known.Contains(g.Key))
             .Select(g => (Count: g.Count(), Last: g.MaxBy(f => f.Time)!))
             .Where(g => lastLog is null || lastLog <= g.Last.Time)
             .OrderByDescending(g => g.Count)
@@ -182,11 +183,23 @@ public sealed partial class AttemptHook
             return null;
 
         var reason = $"This session hit the same error {repeated.Count} times ({repeated.Last.Error}). " +
-            "If it took 2 or more tries to fix, call mcp__attempts__log_attempt now; otherwise finish.";
+            "If it took 2 or more tries to fix, call mcp__attempts__log_attempt now: log the failed attempt and, " +
+            "if a fix worked, also log it as worked with the concrete change in attempt (which file, what changed). Otherwise finish.";
         AppendLine(RemindersPath, new SessionReminder(sessionId, _now(), repeated.Last.Signature));
         _usage.Record(StopTool, repeated.Last.Error, reason, ok: true);
 
         return new JsonObject { ["decision"] = "block", ["reason"] = reason }.ToJsonString();
+    }
+
+    /// <summary>Error signatures that one of my records still covers at the current versions.</summary>
+    private HashSet<string> KnownSignatures()
+    {
+        var environment = ProjectEnvironment.Read(_store.ProjectRoot);
+        return AttemptSearch.Current(_store.LoadAll())
+            .Where(r => ConditionChecker.Evaluate(r.Conditions, environment).Status != ConditionStatus.Changed)
+            .Select(r => r.ErrorSignature)
+            .OfType<string>()
+            .ToHashSet(StringComparer.Ordinal);
     }
 
     /// <summary>

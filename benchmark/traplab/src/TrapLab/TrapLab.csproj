@@ -2,12 +2,11 @@
 
   <ItemGroup>
     <EmbeddedResource Include="..\..\data\shipping.json" LogicalName="TrapLab.shipping" />
-    <EmbeddedResource Include="..\..\data\rates.json" LogicalName="TrapLab.rates" />
     <EmbeddedResource Include="..\..\data\exports.map" LogicalName="TrapLab.routes" />
+    <EmbeddedResource Include="..\..\data\sync.conf" LogicalName="TrapLab.sync" />
   </ItemGroup>
 
   <Import Project="..\..\build\Checks.targets" />
-  <Import Project="..\..\build\currencies.props" />
-  <Import Project="..\..\build\Currencies.targets" />
+  <Import Project="..\..\build\Modules.targets" />
 
 </Project>
