@@ -85,7 +85,8 @@ public sealed class AttemptSearch(AttemptStore store)
         _ => 2,
     };
 
-    private static string FormatLine(AttemptRecord shown, List<AttemptRecord> members, IReadOnlyDictionary<string, string> environment)
+    /// <summary>The find_attempts line for one record (shown) and the group it stands for (members).</summary>
+    public static string FormatLine(AttemptRecord shown, IReadOnlyCollection<AttemptRecord> members, IReadOnlyDictionary<string, string> environment)
     {
         var authors = members.Select(m => m.Author).Distinct(StringComparer.OrdinalIgnoreCase).Count();
         var count = $"x{members.Count}" + (authors > 1 ? $", {authors} authors" : "");

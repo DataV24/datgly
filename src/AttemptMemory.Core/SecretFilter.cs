@@ -22,6 +22,8 @@ public static partial class SecretFilter
         }
     }
 
+    public static bool ContainsSecret(string text) => SecretPattern().IsMatch(text);
+
     /// <summary>Replaces the user's home folder with ~ in every text field.</summary>
     public static AttemptRecord RedactHome(AttemptRecord record, string? homePath = null)
     {

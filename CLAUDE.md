@@ -14,3 +14,6 @@ Servidor MCP local (stdio) que guarda los intentos de solución de un proyecto y
 - No agregues herramientas MCP sin que se pida.
 - stdout es solo para el protocolo; todo log va a stderr.
 - Corre `dotnet test` antes de dar algo por terminado.
+- Before a non-trivial change, and whenever an error appears, call
+  find_attempts. If something took 2 or more tries, call log_attempt
+  when done.

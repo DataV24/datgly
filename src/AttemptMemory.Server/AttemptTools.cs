@@ -6,7 +6,7 @@ using ModelContextProtocol.Server;
 namespace AttemptMemory.Server;
 
 [McpServerToolType]
-public sealed class AttemptTools(AttemptStore store, AttemptLogger logger)
+public sealed class AttemptTools(AttemptStore store, AttemptLogger logger, AttemptUsageLog usage)
 {
     [McpServerTool(Name = "find_attempts", ReadOnly = true, Idempotent = true, OpenWorld = false)]
     [Description("Search previous attempts in this project. Call it once before a non-trivial change and whenever an error appears. VALID = do not repeat it. CHANGED = a condition changed, so a retry is allowed.")]
@@ -14,11 +14,15 @@ public sealed class AttemptTools(AttemptStore store, AttemptLogger logger)
         [Description("What you are about to do, in a few words.")] string? task = null,
         [Description("The error message, if any.")] string? error = null)
     {
-        if (string.IsNullOrWhiteSpace(task) && string.IsNullOrWhiteSpace(error))
-            throw new McpException("Pass task, error or both.");
+        var query = string.IsNullOrWhiteSpace(task) ? error : task;
+        return Measured("find_attempts", query, () =>
+        {
+            if (string.IsNullOrWhiteSpace(task) && string.IsNullOrWhiteSpace(error))
+                throw new AttemptValidationException("Pass task, error or both.");
 
-        var environment = ProjectEnvironment.Read(store.ProjectRoot);
-        return new AttemptSearch(store).Find(task, error, environment);
+            var environment = ProjectEnvironment.Read(store.ProjectRoot);
+            return new AttemptSearch(store).Find(task, error, environment);
+        });
     }
 
     [McpServerTool(Name = "log_attempt", Destructive = false, Idempotent = false, OpenWorld = false)]
@@ -32,15 +36,28 @@ public sealed class AttemptTools(AttemptStore store, AttemptLogger logger)
         [Description("Files involved. Max 5.")] string[]? files = null,
         [Description("The error message, if any.")] string? error = null,
         [Description("8-char id of a record this retry failed again on.")] string? confirms = null,
-        [Description("8-char id of a record this fix supersedes.")] string? replaces = null)
+        [Description("8-char id of a record this fix supersedes.")] string? replaces = null) =>
+        Measured("log_attempt", goal, () =>
+            logger.Log(new LogRequest(goal, attempt, outcome, cause, conditions, files, error, confirms, replaces)));
+
+    /// <summary>Runs a tool, records its usage, and turns rejections into MCP tool errors.</summary>
+    private string Measured(string tool, string? query, Func<string> run)
     {
         try
         {
-            return logger.Log(new LogRequest(goal, attempt, outcome, cause, conditions, files, error, confirms, replaces));
+            var response = run();
+            usage.Record(tool, query, response, ok: true);
+            return response;
         }
         catch (AttemptValidationException ex)
         {
+            usage.Record(tool, query, ex.Message, ok: false);
             throw new McpException(ex.Message);
+        }
+        catch (Exception ex)
+        {
+            usage.Record(tool, query, ex.Message, ok: false);
+            throw;
         }
     }
 }

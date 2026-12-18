@@ -1,0 +1,106 @@
+using AttemptMemory.Core;
+
+namespace AttemptMemory.Tests;
+
+public class AttemptCommandLineTests
+{
+    private const string Sqlite = "Microsoft.EntityFrameworkCore.Sqlite";
+
+    private static (TempProject Project, AttemptStore Store, AttemptLogger Logger) Setup()
+    {
+        var p = new TempProject();
+        p.Write("App.csproj", TempProject.Csproj((Sqlite, "9.0.4")));
+        var store = new AttemptStore(p.Root);
+        return (p, store, new AttemptLogger(store, _ => new SourceInfo("abc1234", "Ana"), "C:/nohome"));
+    }
+
+    private static string Run(string root, params string[] args)
+    {
+        var options = AttemptCommandLine.Parse([.. args, "--project", root], "C:/", out var error);
+        Assert.Null(error);
+        var output = new StringWriter();
+        Assert.Equal(0, AttemptCommandLine.RunReport(options!, output, TextWriter.Null));
+        return output.ToString().TrimEnd();
+    }
+
+    [Fact]
+    public void Parse_DefaultsToMcpInCurrentFolder()
+    {
+        using var p = new TempProject();
+        var options = AttemptCommandLine.Parse([], p.Root, out var error);
+        Assert.Null(error);
+        Assert.Equal(new CommandLineOptions(RunMode.Mcp, Path.GetFullPath(p.Root)), options);
+    }
+
+    [Theory]
+    [InlineData("--project")]
+    [InlineData("--list", "--stats")]
+    [InlineData("--bogus")]
+    [InlineData("--project", @"C:\no\such\folder")]
+    public void Parse_RejectsBadArguments(params string[] args)
+    {
+        Assert.Null(AttemptCommandLine.Parse(args, Path.GetTempPath(), out var error));
+        Assert.StartsWith("error:", error);
+    }
+
+    [Fact]
+    public void List_PrintsEveryRecord_NewestFirst_WithStatusAndTotal()
+    {
+        var (p, _, logger) = Setup();
+        using var __ = p;
+        var older = logger.Log(new LogRequest("Fix SQLite lock", "Set busy timeout", "failed", "Second connection ignores it", [Sqlite]))[^8..];
+        Thread.Sleep(20);
+        var newer = logger.Log(new LogRequest("Fix SQLite lock", "Use one shared connection", "worked", "No writer contention"))[^8..];
+        p.Write("App.csproj", TempProject.Csproj((Sqlite, "10.0.1")));
+
+        var lines = Run(p.Root, "--list").Split('\n').Select(l => l.TrimEnd('\r')).ToArray();
+
+        Assert.Equal(3, lines.Length);
+        Assert.Equal($"[{newer}] WORKED x1 | UNVERIFIED | Use one shared connection | cause: No writer contention | goal: Fix SQLite lock", lines[0]);
+        Assert.Equal($"[{older}] FAILED x1 | CHANGED ({Sqlite} 9.0.4->10.0.1) | Set busy timeout | cause: Second connection ignores it | goal: Fix SQLite lock", lines[1]);
+        Assert.Equal("total: 2 records", lines[2]);
+    }
+
+    [Fact]
+    public void List_EmptyStore_PrintsZeroTotal()
+    {
+        using var p = new TempProject();
+        Assert.Equal("total: 0 records", Run(p.Root, "--list"));
+    }
+
+    [Fact]
+    public void Stats_CountsRecordsAndUsage()
+    {
+        var (p, _, logger) = Setup();
+        using var __ = p;
+        logger.Log(new LogRequest("Fix SQLite lock", "Set busy timeout", "failed", "Second connection ignores it", [Sqlite]));
+        logger.Log(new LogRequest("Fix SQLite lock", "Use one shared connection", "worked", "No writer contention"));
+
+        var usage = new AttemptUsageLog(p.Root, homePath: "C:/nohome");
+        usage.Record("find_attempts", "sqlite lock", "[a1b2c3d4] WORKED x1 | ...", ok: true); // 26 chars
+        usage.Record("find_attempts", "cancel button color", "0 attempts.", ok: true);      // 11 chars
+        usage.Record("find_attempts", "", "Pass task, error or both.", ok: false);          // 25 chars
+        usage.Record("log_attempt", "Fix SQLite lock", "logged a1b2c3d4", ok: true);        // 15 chars
+        usage.Record("log_attempt", "Fix SQLite lock", "outcome must be failed, partial or worked.", ok: false); // 42 chars
+
+        var expected = string.Join('\n',
+            "records: 2 (worked 1, partial 0, failed 1)",
+            "find_attempts calls: 3 (with results: 1)",
+            "log_attempt calls: 2",
+            "rejections: 2",
+            "average responseChars: 23.8");
+        Assert.Equal(expected, Run(p.Root, "--stats").ReplaceLineEndings("\n"));
+    }
+
+    [Fact]
+    public void Stats_EmptyProject_PrintsZeros()
+    {
+        using var p = new TempProject();
+        Assert.Equal(string.Join('\n',
+            "records: 0 (worked 0, partial 0, failed 0)",
+            "find_attempts calls: 0 (with results: 0)",
+            "log_attempt calls: 0",
+            "rejections: 0",
+            "average responseChars: 0.0"), Run(p.Root, "--stats").ReplaceLineEndings("\n"));
+    }
+}
