@@ -80,8 +80,13 @@ public class AttemptCommandLineTests
         usage.Record("find_attempts", "sqlite lock", "[a1b2c3d4] WORKED x1 | ...", ok: true); // 26 chars
         usage.Record("find_attempts", "cancel button color", "0 attempts.", ok: true);      // 11 chars
         usage.Record("find_attempts", "", "Pass task, error or both.", ok: false);          // 25 chars
+        // Hook entries do not change the tool counts or the average.
+        usage.Record(AttemptHook.FailureTool, "database is locked", "[a1b2c3d4] FAILED x1 | ...", ok: true);
+        usage.Record(AttemptHook.FailureTool, "CS0246 missing type", "0 attempts.", ok: true);
+        usage.Record(AttemptHook.StopTool, "database is locked", "This session hit the same error 2 times ...", ok: true);
         usage.Record("log_attempt", "Fix SQLite lock", "logged a1b2c3d4", ok: true);        // 15 chars
         usage.Record("log_attempt", "Fix SQLite lock", "outcome must be failed, partial or worked.", ok: false); // 42 chars
+        usage.Record(AttemptHook.StopTool, "CS0246 missing type", "This session hit the same error 3 times ...", ok: true);
 
         var expected = string.Join('\n',
             "records: 2 (worked 1, partial 0, failed 1)",
@@ -89,6 +94,8 @@ public class AttemptCommandLineTests
             "log_attempt calls: 2",
             "rejections: 2",
             "average responseChars: 23.8",
+            "hook failures seen: 2 (with results: 1)",
+            "stop reminders: 2 (followed by log_attempt: 1)",
             "remote records: none",
             "last fetch: never");
         Assert.Equal(expected, Run(p.Root, "--stats").ReplaceLineEndings("\n"));
@@ -104,6 +111,8 @@ public class AttemptCommandLineTests
             "log_attempt calls: 0",
             "rejections: 0",
             "average responseChars: 0.0",
+            "hook failures seen: 0 (with results: 0)",
+            "stop reminders: 0 (followed by log_attempt: 0)",
             "remote records: none",
             "last fetch: never"), Run(p.Root, "--stats").ReplaceLineEndings("\n"));
     }

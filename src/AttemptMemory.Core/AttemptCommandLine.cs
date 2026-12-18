@@ -7,6 +7,7 @@ public enum RunMode
     Stats,
     Publish,
     Fetch,
+    Hook,
 }
 
 public sealed record CommandLineOptions(RunMode Mode, string ProjectRoot, string Remote = "origin", bool Yes = false);
@@ -14,7 +15,7 @@ public sealed record CommandLineOptions(RunMode Mode, string ProjectRoot, string
 /// <summary>Parses the server's arguments and runs the command-line options, which never start MCP.</summary>
 public static class AttemptCommandLine
 {
-    private const string Usage = "Use --project <path>, --list, --stats, --fetch or --publish [--remote <name>] [--yes].";
+    private const string Usage = "Use --project <path>, --list, --stats, --fetch, --hook or --publish [--remote <name>] [--yes].";
 
     /// <summary>Returns the options, or null with an error message for stderr.</summary>
     public static CommandLineOptions? Parse(string[] args, string currentDirectory, out string? error)
@@ -46,16 +47,18 @@ public static class AttemptCommandLine
                 case "--stats":
                 case "--publish":
                 case "--fetch":
+                case "--hook":
                     var next = args[i] switch
                     {
                         "--list" => RunMode.List,
                         "--stats" => RunMode.Stats,
                         "--publish" => RunMode.Publish,
+                        "--hook" => RunMode.Hook,
                         _ => RunMode.Fetch,
                     };
                     if (mode != RunMode.Mcp && mode != next)
                     {
-                        error = "error: use only one of --list, --stats, --fetch or --publish.";
+                        error = "error: use only one of --list, --stats, --fetch, --hook or --publish.";
                         return null;
                     }
                     mode = next;

@@ -51,6 +51,8 @@ public sealed class AttemptLogger(AttemptStore store, Func<string, SourceInfo> r
         };
 
         store.Save(record);
+        // The Stop hook compares this time with the session's repeated failures.
+        AttemptHook.WriteLastLog(store, record.CreatedAt);
         return $"logged {record.ShortId}";
     }
 

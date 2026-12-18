@@ -9,8 +9,13 @@ var options = AttemptCommandLine.Parse(args, Directory.GetCurrentDirectory(), ou
 if (options is null)
 {
     Console.Error.WriteLine(error);
-    return 2;
+    // A hook must never stop Claude Code, so --hook exits 0 even on bad arguments.
+    return args.Contains("--hook") ? 0 : 2;
 }
+
+// --hook reads one Claude Code hook event from stdin, answers on stdout (or not at all) and exits 0.
+if (options.Mode == RunMode.Hook)
+    return AttemptHook.Run(options.ProjectRoot, Console.OpenStandardInput(), Console.Out, Console.Error);
 
 // --list and --stats print a report and exit without starting MCP.
 if (options.Mode != RunMode.Mcp)

@@ -5,6 +5,8 @@ namespace AttemptMemory.Core;
 /// <summary>Text for the --list and --stats command-line options.</summary>
 public static class AttemptReport
 {
+    public static readonly TimeSpan ReminderWindow = TimeSpan.FromMinutes(30);
+
     /// <summary>Every record, newest first, in the find_attempts line format with its status against current versions.</summary>
     public static string List(IReadOnlyList<AttemptRecord> records, IReadOnlyDictionary<string, string> environment)
     {
@@ -37,13 +39,21 @@ public static class AttemptReport
         int Count(AttemptOutcome o) => records.Count(r => r.Outcome == o);
         var finds = usage.Where(u => u.Tool == "find_attempts").ToList();
         var logs = usage.Where(u => u.Tool == "log_attempt").ToList();
-        var average = usage.Count == 0 ? 0 : usage.Average(u => u.ResponseChars);
+        var tools = usage.Where(u => u.Tool is not (AttemptHook.FailureTool or AttemptHook.StopTool)).ToList();
+        var average = tools.Count == 0 ? 0 : tools.Average(u => u.ResponseChars);
+
+        var failures = usage.Where(u => u.Tool == AttemptHook.FailureTool).ToList();
+        var reminders = usage.Where(u => u.Tool == AttemptHook.StopTool).ToList();
+        // usage.jsonl has no session, so a reminder counts as answered when a log_attempt follows within 30 minutes.
+        var answered = reminders.Count(r => logs.Any(l => l.Ok && l.Time >= r.Time && l.Time <= r.Time + ReminderWindow));
 
         return string.Join('\n',
             $"records: {records.Count} (worked {Count(AttemptOutcome.Worked)}, partial {Count(AttemptOutcome.Partial)}, failed {Count(AttemptOutcome.Failed)})",
             $"find_attempts calls: {finds.Count} (with results: {finds.Count(f => f.Ok && f.Results > 0)})",
             $"log_attempt calls: {logs.Count}",
-            $"rejections: {usage.Count(u => !u.Ok)}",
-            $"average responseChars: {average.ToString("0.0", CultureInfo.InvariantCulture)}");
+            $"rejections: {tools.Count(u => !u.Ok)}",
+            $"average responseChars: {average.ToString("0.0", CultureInfo.InvariantCulture)}",
+            $"hook failures seen: {failures.Count} (with results: {failures.Count(f => f.Results > 0)})",
+            $"stop reminders: {reminders.Count} (followed by log_attempt: {answered})");
     }
 }

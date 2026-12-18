@@ -61,7 +61,7 @@ AttemptMemory.Server.exe --project C:\ruta\a\tu\proyecto --stats
 ```
 
 - `--list` muestra todos los registros, del más reciente al más antiguo, con el formato de `find_attempts` y su estado contra las versiones actuales, y al final el total.
-- `--stats` muestra los registros por resultado, las llamadas a `find_attempts` y cuántas devolvieron algo, las llamadas a `log_attempt`, los rechazos y el promedio de caracteres por respuesta.
+- `--stats` muestra los registros por resultado, las llamadas a `find_attempts` y cuántas devolvieron algo, las llamadas a `log_attempt`, los rechazos y el promedio de caracteres por respuesta. Si usas los hooks (ver [Consultas automáticas](#consultas-automáticas)), también muestra las fallas que vio el hook y cuántas tuvieron resultados, y los recordatorios de Stop y cuántos terminaron en un `log_attempt` (uno hecho dentro de los 30 minutos siguientes).
 
 Cada llamada a una herramienta agrega una línea a `.attempts/usage.jsonl` con la hora (UTC), la herramienta, la consulta (recortada a 120 caracteres, con la carpeta del usuario como `~`), las líneas devueltas, el largo de la respuesta y si hubo un rechazo. Si escribir ese archivo falla, se avisa por stderr y la herramienta sigue.
 
@@ -93,6 +93,41 @@ Mientras Claude Code está abierto, el .exe está en uso y no se puede reemplaza
 3. Vuelve a abrir Claude Code.
 
 No hace falta registrarlo de nuevo: la ruta no cambia.
+
+## Consultas automáticas
+
+Una regla en `CLAUDE.md` depende de que el agente se acuerde. Con dos hooks de Claude Code, la consulta y el recordatorio pasan solos. Los dos llaman al mismo .exe con `--hook`: lee el evento por stdin, no levanta MCP, responde en menos de 2 segundos y siempre sale con código 0. Si algo falla, avisa por stderr y no escribe nada en stdout, así que un error del hook nunca frena a Claude Code. Los hooks nunca registran intentos: `log_attempt` lo sigue llamando el agente, porque solo él sabe la causa.
+
+- **PostToolUseFailure** (solo `Bash` y `PowerShell`): cuando un comando falla, toma las líneas del error que nombran el problema (las que dicen error, exception, failed..., sin `Exit code N`), calcula la firma y busca igual que `find_attempts`. Si encuentra algo, se lo pasa a Claude como contexto, con la línea `AttemptMemory found previous attempts for this error:` y las líneas de `find_attempts`. Si no hay nada, no imprime nada y no gasta tokens. Además guarda la falla en `.attempts/session-failures.jsonl` (sesión, hora, firma, primera línea del error y el comando recortado a 120 caracteres, o `[hidden]` si parece un secreto) y borra las entradas de más de 7 días.
+- **Stop**: si en la sesión la misma firma apareció 2 o más veces y no hubo un `log_attempt` después de la última repetición (`log_attempt` anota su hora en `.attempts/last-log`), le pide a Claude que no se detenga todavía y que registre el intento si le costó 2 o más intentos. Lo pide una sola vez por firma y sesión (queda anotado en `.attempts/session-reminders.jsonl`), y nunca cuando Claude ya sigue por un hook de Stop (`stop_hook_active`).
+
+### Configurarlos
+
+Van en `.claude/settings.local.json` del proyecto, no en `settings.json`, porque la ruta del .exe es de tu equipo (ese archivo no se sube a git). `args` hace que Claude Code ejecute el .exe directo, sin shell, así que las rutas de Windows no necesitan comillas especiales:
+
+```json
+{
+  "hooks": {
+    "PostToolUseFailure": [
+      { "matcher": "Bash|PowerShell",
+        "hooks": [{ "type": "command",
+                    "command": "C:\\Users\\<tú>\\AppData\\Local\\AttemptMemory\\server\\AttemptMemory.Server.exe",
+                    "args": ["--hook", "--project", "C:\\ruta\\a\\tu\\proyecto"], "timeout": 5 }] }
+    ],
+    "Stop": [
+      { "hooks": [{ "type": "command",
+                    "command": "C:\\Users\\<tú>\\AppData\\Local\\AttemptMemory\\server\\AttemptMemory.Server.exe",
+                    "args": ["--hook", "--project", "C:\\ruta\\a\\tu\\proyecto"], "timeout": 5 }] }
+    ]
+  }
+}
+```
+
+Abre una sesión nueva de Claude Code para que los cargue, y revisa con `/hooks` que aparezcan.
+
+### Quitarlos
+
+Borra las entradas `PostToolUseFailure` y `Stop` de `.claude/settings.local.json` (o el archivo entero si no tiene nada más) y abre una sesión nueva. Para apagarlos solo un rato sin borrarlos, agrega `"disableAllHooks": true` a ese mismo archivo. Los archivos `.attempts/session-failures.jsonl`, `.attempts/session-reminders.jsonl` y `.attempts/last-log` se pueden borrar cuando quieras.
 
 ## Compartir con otra persona
 
