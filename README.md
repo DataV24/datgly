@@ -48,6 +48,48 @@ publish/AttemptMemory.Server.exe --project C:\ruta\a\tu\proyecto
 
 stdout queda reservado para el protocolo MCP; los logs van a stderr.
 
+## Usarlo en otro proyecto
+
+Desde la carpeta de este repo, un comando instala AttemptMemory en cualquier proyecto:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts/install.ps1 -Project C:\ruta\a\tu\proyecto
+```
+
+Después abre una sesión nueva de Claude Code en ese proyecto. El script:
+
+- usa la versión publicada más reciente de `%USERPROFILE%\.attemptmemory\server\` (si no hay ninguna, corre `publish.ps1`);
+- registra el MCP `attempts` con alcance local y `--project <tu proyecto>`;
+- agrega los dos hooks a `.claude/settings.local.json` sin borrar lo que ya tenga;
+- agrega `.attempts/` y `.claude/settings.local.json` a `.git/info/exclude`, sin tocar tu `.gitignore`;
+- agrega la regla de uso al final de `CLAUDE.md`, entre `<!-- attemptmemory:start -->` y `<!-- attemptmemory:end -->`;
+- anota el proyecto en `%USERPROFILE%\.attemptmemory\projects.json`, para que `publish.ps1` lo actualice.
+
+Correrlo dos veces no duplica nada. Si `settings.local.json` no es JSON válido, o ya hay otro MCP llamado `attempts`, se detiene sin cambiar nada.
+
+Ten en cuenta:
+
+- Si `settings.local.json` tenía contenido y hay que agregarle los hooks, se reescribe con otro formato (mismo contenido).
+- `CLAUDE.md` sí se ve en git: decide si quieres incluirlo en tus commits.
+- Sin git, los registros quedan sin commit y con autor `unknown`.
+- Claude Code guarda el alcance local por repositorio. Si instalas en una subcarpeta, `attempts` vale para todo el repo y usa los registros de esa subcarpeta (de la última instalada, si hay varias).
+
+### Quitarlo
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts/uninstall.ps1 -Project C:\ruta\a\tu\proyecto
+```
+
+Deshace lo que hizo la instalación y **no borra `.attempts/`**: son tus registros. Si no editaste los archivos desde que instalaste, quedan exactamente como estaban; si los editaste, solo quita lo suyo. Para eso, `projects.json` guarda una copia de cómo estaban `settings.local.json`, `CLAUDE.md` y el exclude.
+
+### Probar los scripts
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts/test-scripts.ps1
+```
+
+Necesita `claude` y `git`. Usa un perfil y una configuración de Claude temporales, así que no toca los tuyos.
+
 ## Ver los registros y el uso
 
 Estas dos opciones imprimen y terminan, sin levantar MCP. Las dos aceptan `--project`:
@@ -76,9 +118,9 @@ Cada llamada a una herramienta agrega una línea a `.attempts/usage.jsonl` con l
    El script deja cada versión en su propia carpeta, `%USERPROFILE%\.attemptmemory\server\<commit corto>-<yyyyMMddHHmmss>\`, fuera de AppData. Después:
 
    - prueba el .exe nuevo como hook (con `{}` por stdin debe salir con 0 y sin nada en stdout); si falla, borra esa carpeta y se detiene sin cambiar nada más;
-   - cambia la ruta del .exe en los dos hooks de `.claude/settings.local.json` (si el archivo no existe, lo crea con los dos hooks);
-   - vuelve a registrar el servidor MCP `attempts` con la ruta nueva, alcance local y `--project <este repo>` (`claude mcp remove attempts -s local` y `claude mcp add`); si no encuentra `claude`, imprime los dos comandos para que los corras tú desde Git Bash, cmd o PowerShell 7 (Windows PowerShell 5.1 se come el `--`);
-   - borra las versiones viejas salvo las 2 más recientes, y salta las que estén en uso;
+   - cambia la ruta del .exe en los dos hooks de `.claude/settings.local.json` de este repo (si el archivo no existe, lo crea) y de cada proyecto instalado con `install.ps1`;
+   - vuelve a registrar el servidor MCP `attempts` de cada uno con la ruta nueva y alcance local (`claude mcp remove attempts -s local` y `claude mcp add`, desde la carpeta del proyecto); si no encuentra `claude`, imprime los comandos para que los corras tú desde Git Bash, cmd o PowerShell 7 (Windows PowerShell 5.1 se come el `--`);
+   - borra las versiones viejas salvo las 2 más recientes, y salta las que estén en uso o a las que un proyecto todavía apunte;
    - imprime la ruta nueva y `Open a new session to load it.`
 
    No uses el alcance `project` ni `.mcp.json` para el servidor, porque las rutas son de tu equipo.

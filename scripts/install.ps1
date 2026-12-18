@@ -1,0 +1,115 @@
+# Installs AttemptMemory in a project folder. Running it again changes nothing.
+# Run: powershell -ExecutionPolicy Bypass -File scripts/install.ps1 -Project <folder>
+param([Parameter(Mandatory = $true)][string]$Project)
+
+$ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'common.ps1')
+
+function Fail([string]$message) {
+    Write-Host $message -ForegroundColor Red
+    exit 1
+}
+
+# 1. Check everything before changing anything.
+$directory = Resolve-ProjectPath $Project
+if (-not (Test-Path -LiteralPath $directory -PathType Container)) { Fail "Folder not found: $directory" }
+if ($directory -match '^[A-Za-z]:$') { Fail "Choose a project folder, not the root of a drive." }
+if (-not (Get-ClaudePath)) { Fail "claude was not found in PATH. Nothing was changed." }
+
+$settingsPath = Join-Path $directory '.claude\settings.local.json'
+$claudePath = Join-Path $directory 'CLAUDE.md'
+try { $settings = Read-Settings $settingsPath }
+catch { Fail "$($_.Exception.Message) Nothing was changed." }
+
+$command = Get-LocalMcpCommand $directory
+if ($null -ne $command -and $command -notlike '*AttemptMemory.Server.exe') {
+    Fail "There is already an MCP server named 'attempts' here that is not AttemptMemory ($command). Nothing was changed."
+}
+
+$entries = @(Read-Projects)
+$entry = $entries | Where-Object { $_.path -eq $directory } | Select-Object -First 1
+$git = Get-GitContext $directory
+
+# 2. The newest published server; publish one if there is none.
+$exe = Get-LatestServer
+if (-not $exe) {
+    Write-Host "No published server yet; running publish.ps1..."
+    & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'publish.ps1')
+    $exe = Get-LatestServer
+    if ($LASTEXITCODE -ne 0 -or -not $exe) { Fail "publish.ps1 failed. Nothing was installed." }
+}
+
+# 3. Remember how things were, before touching them.
+if (-not $entry) {
+    $text = ''
+    $bytes = Read-Bytes $claudePath
+    if ($bytes) { $text = (Get-ByteEncoding $bytes).GetString($bytes) }
+    $entry = [pscustomobject]@{
+        path             = $directory
+        gitRoot          = $null
+        createdClaudeDir = -not (Test-Path -LiteralPath (Split-Path -Parent $settingsPath))
+        settings         = New-FileRecord $settingsPath (Test-HasOurHooks $settings)
+        claudeMd         = New-FileRecord $claudePath $text.Contains($AmStart)
+        exclude          = $null
+    }
+    $entries += $entry
+}
+if ($git) {
+    $entry.gitRoot = $git.Root
+    if (-not $entry.exclude) {
+        $record = New-FileRecord $git.Exclude $false
+        $record | Add-Member path $git.Exclude
+        $record | Add-Member lines @($git.Lines)
+        $record | Add-Member added @()
+        $entry.exclude = $record
+    }
+}
+
+# 4. MCP server, local scope. First, because it is the step most likely to fail.
+$failure = Register-Mcp $exe $directory
+if ($failure) { Fail "claude mcp add failed: $failure`nNo files were changed." }
+Write-Host "Registered the MCP server 'attempts' (local scope) with --project `"$directory`""
+Save-Projects $entries
+
+# 5. Hooks.
+Add-OurHooks $settings $exe $directory
+$new = ConvertTo-SettingsBytes $settings
+$current = Read-Bytes $settingsPath
+# Leave the file alone, whatever its format, if the hooks are already as wanted.
+if ($null -eq $current -or (ConvertTo-PrettyJson (Read-Settings $settingsPath)) -cne (ConvertTo-PrettyJson $settings)) {
+    Set-TrackedFile $entry.settings $settingsPath $new
+    Write-Host "Added the PostToolUseFailure and Stop hooks to $settingsPath"
+}
+else { Write-Host "Hooks already in $settingsPath" }
+
+# 6. git exclude.
+if ($git) {
+    $bytes = Read-Bytes $git.Exclude
+    $missing = @(Get-MissingLines $bytes $git.Lines)
+    if ($missing.Count -gt 0) {
+        $entry.exclude.added = @(@($entry.exclude.added) + $missing | Select-Object -Unique)
+        Save-Projects $entries
+        Set-TrackedFile $entry.exclude $git.Exclude (Get-BytesWithLines $bytes $missing)
+        Write-Host "Added $($missing -join ', ') to $($git.Exclude)"
+    }
+    else { Write-Host "$($git.Exclude) already excludes them" }
+}
+
+# 7. The rule in CLAUDE.md.
+$bytes = Read-Bytes $claudePath
+$new = Get-TextWithRule $bytes
+if ($null -eq $bytes -or $new.Length -ne $bytes.Length) {
+    Set-TrackedFile $entry.claudeMd $claudePath $new
+    Write-Host "Added the usage rule to $claudePath"
+}
+else { Write-Host "The usage rule is already in $claudePath" }
+Save-Projects $entries
+
+if (-not $git) {
+    Write-Host "warning: $directory has no git (or git was not found): records will have no commit and no author." -ForegroundColor Yellow
+}
+elseif ($git.Prefix) {
+    Write-Host "warning: this folder is inside the git repository $($git.Root). Claude Code keeps local MCP servers per repository, so 'attempts' applies to all of it, with --project pointing here." -ForegroundColor Yellow
+}
+Write-Host ""
+Write-Host "Open a new session in $directory to load it."
