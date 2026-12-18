@@ -88,7 +88,9 @@ public class AttemptCommandLineTests
             "find_attempts calls: 3 (with results: 1)",
             "log_attempt calls: 2",
             "rejections: 2",
-            "average responseChars: 23.8");
+            "average responseChars: 23.8",
+            "remote records: none",
+            "last fetch: never");
         Assert.Equal(expected, Run(p.Root, "--stats").ReplaceLineEndings("\n"));
     }
 
@@ -101,6 +103,8 @@ public class AttemptCommandLineTests
             "find_attempts calls: 0 (with results: 0)",
             "log_attempt calls: 0",
             "rejections: 0",
-            "average responseChars: 0.0"), Run(p.Root, "--stats").ReplaceLineEndings("\n"));
+            "average responseChars: 0.0",
+            "remote records: none",
+            "last fetch: never"), Run(p.Root, "--stats").ReplaceLineEndings("\n"));
     }
 }

@@ -94,9 +94,64 @@ Mientras Claude Code está abierto, el .exe está en uso y no se puede reemplaza
 
 No hace falta registrarlo de nuevo: la ruta no cambia.
 
+## Compartir con otra persona
+
+Dos personas que trabajan en el mismo repositorio pueden compartir sus registros sin ningún servidor, usando git. Tus registros siguen en `.attempts/records/`. Publicar los sube a una rama aparte llamada `attempts`, y traer baja esa rama de las fuentes que elijas.
+
+> **Advertencia:** publicar deja tus registros a la vista de cualquiera que pueda leer el repositorio. Antes de subirlos, el servidor te muestra la lista, te pide confirmación y vuelve a revisar que no haya secretos, pero revisa tú también lo que publicas.
+
+### Elegir las fuentes
+
+Crea `.attempts/sources.json` con la lista de fuentes. `remote` puede ser el nombre de un remoto de git o una URL. `name` solo acepta letras, números, `-` y `_`.
+
+```json
+[{ "name": "origin", "remote": "origin" }]
+```
+
+Si el archivo no existe, no hay fuentes y todo funciona como antes.
+
+### Publicar
+
+```powershell
+AttemptMemory.Server.exe --project C:\ruta\a\tu\proyecto --publish
+```
+
+- Trae la rama `attempts` del remoto, si existe, y calcula cuáles de tus registros todavía no están en ella.
+- Los muestra con el formato de `--list` y pide confirmación (s/N). Con `--yes` no pregunta.
+- Si algún registro parece tener un secreto, no publica nada y dice cuál.
+- Arma un commit nuevo encima de la rama con comandos internos de git (`hash-object`, `mktree`, `commit-tree`, `update-ref`). Nunca hace checkout: tu rama actual y tu carpeta de trabajo no cambian.
+- Sube la rama. Si otra persona subió justo antes, vuelve a traerla, rearma el commit y reintenta una vez.
+- Solo agrega archivos: nunca borra ni cambia lo que ya está en la rama.
+
+Por defecto usa el remoto `origin`. Para otro, agrega `--remote <nombre o URL>`.
+
+### Traer
+
+```powershell
+AttemptMemory.Server.exe --project C:\ruta\a\tu\proyecto --fetch
+```
+
+- Por cada fuente trae `attempts` a `refs/attempts/<name>` y lee los registros directamente de git, sin checkout.
+- Valida cada registro igual que `log_attempt`: largo de los textos, secretos, resultado válido e Id correcto. También les quita los caracteres de control y los invisibles.
+- Descarta los inválidos y avisa por stderr cuántos fueron.
+- Guarda los válidos en `.attempts/remote/<name>/` y salta los que ya son tuyos. Lo que ya se guardó nunca se edita.
+- Si una fuente falla (sin red o sin rama), avisa y sigue con las demás.
+
+El servidor también trae en segundo plano al arrancar, si el último fetch tiene más de 6 horas. No retrasa el arranque, se detiene a los 20 segundos y sus errores solo van a stderr. La hora queda en `.attempts/last-fetch`.
+
+### Cómo se ven los registros ajenos
+
+Lo ajeno es una pista, no una verdad. `VALID` o `CHANGED` se calcula siempre contra las versiones de **tu** proyecto. Una línea que solo tiene registros de otras personas termina así:
+
+```
+[3c9e0c2e] FAILED x1 | CHANGED (Microsoft.EntityFrameworkCore.Sqlite 9.0.4->10.0.1) | Set busy timeout ... | unverified, from Ana
+```
+
+`x3, 2 authors` cuenta los autores distintos, tuyos y ajenos. Un `replaces` o `confirms` de otra persona solo afecta registros de esa misma persona: nunca oculta uno tuyo. `--stats` muestra cuántos registros ajenos hay por fuente y la hora del último fetch.
+
 ## Excluir .attempts/ de git
 
-En esta fase los registros son locales. Para que git no los vea sin tocar el `.gitignore` del proyecto, agrégalos a `.git/info/exclude`:
+Para que git no vea `.attempts/` sin tocar el `.gitignore` del proyecto, agrégalo a `.git/info/exclude`. Los registros se comparten solo con `--publish`, por la rama `attempts`:
 
 ```powershell
 Add-Content .git/info/exclude ".attempts/"
@@ -104,10 +159,11 @@ Add-Content .git/info/exclude ".attempts/"
 
 ## Regla para el archivo de instrucciones del proyecto
 
-Agrega esta regla al archivo de instrucciones del agente (por ejemplo `CLAUDE.md` o `AGENTS.md`) del proyecto donde lo uses:
+Las herramientas no aparecen en la lista inicial del agente: hay que cargarlas buscándolas por nombre. Agrega esta regla al archivo de instrucciones del agente (por ejemplo `CLAUDE.md` o `AGENTS.md`) del proyecto donde lo uses:
 
 ```
 Before a non-trivial change, and whenever an error appears, call
-find_attempts. If something took 2 or more tries, call log_attempt
-when done.
+mcp__attempts__find_attempts. If something took 2 or more tries, call
+mcp__attempts__log_attempt when done. If they are not in your tool
+list, load them with tool search by name.
 ```

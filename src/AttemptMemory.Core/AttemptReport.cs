@@ -17,7 +17,22 @@ public static class AttemptReport
         return string.Join('\n', lines);
     }
 
-    public static string Stats(IReadOnlyList<AttemptRecord> records, IReadOnlyList<UsageEntry> usage)
+    public static string Stats(IReadOnlyList<AttemptRecord> records, IReadOnlyList<UsageEntry> usage) =>
+        Stats(records, usage, new Dictionary<string, int>(), null);
+
+    public static string Stats(IReadOnlyList<AttemptRecord> records, IReadOnlyList<UsageEntry> usage,
+        IReadOnlyDictionary<string, int> remoteBySource, DateTimeOffset? lastFetch)
+    {
+        var remote = remoteBySource.Count == 0
+            ? "none"
+            : string.Join(", ", remoteBySource.OrderBy(kv => kv.Key, StringComparer.Ordinal).Select(kv => $"{kv.Key} {kv.Value}"));
+        var fetched = lastFetch is { } t ? t.UtcDateTime.ToString("yyyy-MM-dd HH:mm 'UTC'", CultureInfo.InvariantCulture) : "never";
+        return StatsCore(records, usage) + "\n" +
+            $"remote records: {remote}\n" +
+            $"last fetch: {fetched}";
+    }
+
+    private static string StatsCore(IReadOnlyList<AttemptRecord> records, IReadOnlyList<UsageEntry> usage)
     {
         int Count(AttemptOutcome o) => records.Count(r => r.Outcome == o);
         var finds = usage.Where(u => u.Tool == "find_attempts").ToList();

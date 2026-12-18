@@ -3,7 +3,16 @@ using System.Text.Json.Serialization;
 
 namespace AttemptMemory.Core;
 
-/// <summary>One JSON file per record under .attempts/records. Records are only ever added: never edited or deleted.</summary>
+/// <summary>A record as search sees it: mine (Source null) or fetched from a source.</summary>
+public sealed record SearchRecord(AttemptRecord Record, string? Source = null)
+{
+    public bool IsForeign => Source is not null;
+}
+
+/// <summary>
+/// One JSON file per record. Mine live in .attempts/records, others' in .attempts/remote/&lt;source&gt;.
+/// Records are only ever added: never edited or deleted.
+/// </summary>
 public sealed class AttemptStore
 {
     public static readonly JsonSerializerOptions JsonOptions = new()
@@ -18,25 +27,97 @@ public sealed class AttemptStore
     public AttemptStore(string projectRoot, TextWriter? warnings = null)
     {
         ProjectRoot = projectRoot;
-        RecordsDirectory = Path.Combine(projectRoot, ".attempts", "records");
+        AttemptsDirectory = Path.Combine(projectRoot, ".attempts");
+        RecordsDirectory = Path.Combine(AttemptsDirectory, "records");
+        RemoteDirectory = Path.Combine(AttemptsDirectory, "remote");
         _warnings = warnings ?? Console.Error;
     }
 
     public string ProjectRoot { get; }
+    public string AttemptsDirectory { get; }
     public string RecordsDirectory { get; }
+    public string RemoteDirectory { get; }
+
+    public string RecordPath(string id) => Path.Combine(RecordsDirectory, id + ".json");
 
     public void Save(AttemptRecord record)
     {
-        Directory.CreateDirectory(RecordsDirectory);
-        var final = Path.Combine(RecordsDirectory, record.Id + ".json");
-        if (File.Exists(final))
+        if (!TrySaveTo(RecordsDirectory, record))
             throw new InvalidOperationException($"record {record.Id} already exists; records are never edited.");
+    }
 
-        var temp = Path.Combine(RecordsDirectory, $".{record.Id}.{Guid.NewGuid():N}.tmp");
+    /// <summary>Saves a fetched record under remote/&lt;source&gt;. Returns false if it is already there.</summary>
+    public bool SaveRemote(string source, AttemptRecord record) =>
+        TrySaveTo(Path.Combine(RemoteDirectory, source), record);
+
+    public bool HasRemote(string source, string id) => File.Exists(Path.Combine(RemoteDirectory, source, id + ".json"));
+
+    /// <summary>Loads my records. Damaged files are skipped with a warning on stderr.</summary>
+    public List<AttemptRecord> LoadAll() => LoadFrom(RecordsDirectory);
+
+    /// <summary>Loads others' records, tagged with their source.</summary>
+    public List<SearchRecord> LoadRemote()
+    {
+        var result = new List<SearchRecord>();
+        if (!Directory.Exists(RemoteDirectory))
+            return result;
+        foreach (var dir in Directory.GetDirectories(RemoteDirectory).Order(StringComparer.Ordinal))
+        {
+            var source = Path.GetFileName(dir);
+            result.AddRange(LoadFrom(dir).Select(r => new SearchRecord(r, source)));
+        }
+        return result;
+    }
+
+    /// <summary>Mine first, then others' records whose Id I do not already have.</summary>
+    public List<SearchRecord> LoadForSearch()
+    {
+        var mine = LoadAll().Select(r => new SearchRecord(r)).ToList();
+        var seen = mine.Select(r => r.Record.Id).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        foreach (var r in LoadRemote())
+            if (seen.Add(r.Record.Id))
+                mine.Add(r);
+        return mine;
+    }
+
+    /// <summary>Turns the last 8 characters of an Id (or a full Id) into the full Id. Looks at mine and fetched records.</summary>
+    public string ResolveShortId(string shortId)
+    {
+        var key = (shortId ?? "").Trim().Trim('[', ']');
+        if (key.Length < 8)
+            throw new AttemptValidationException($"'{key}' is too short; pass the 8-character id shown by find_attempts.");
+
+        var matches = LoadForSearch()
+            .Select(r => r.Record.Id)
+            .Where(id => id.EndsWith(key, StringComparison.OrdinalIgnoreCase))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
+        return matches.Count switch
+        {
+            0 => throw new AttemptValidationException($"no record matches '{key}'."),
+            1 => matches[0],
+            _ => throw new AttemptValidationException($"'{key}' matches {matches.Count} records; pass the full id."),
+        };
+    }
+
+    private static bool TrySaveTo(string directory, AttemptRecord record)
+    {
+        Directory.CreateDirectory(directory);
+        var final = Path.Combine(directory, record.Id + ".json");
+        if (File.Exists(final))
+            return false;
+
+        var temp = Path.Combine(directory, $".{record.Id}.{Guid.NewGuid():N}.tmp");
         try
         {
             File.WriteAllText(temp, JsonSerializer.Serialize(record, JsonOptions));
             File.Move(temp, final, overwrite: false);
+            return true;
+        }
+        catch (IOException) when (File.Exists(final))
+        {
+            return false; // Someone else wrote the same record a moment ago.
         }
         finally
         {
@@ -45,14 +126,13 @@ public sealed class AttemptStore
         }
     }
 
-    /// <summary>Loads every readable record. Damaged files are skipped with a warning on stderr.</summary>
-    public List<AttemptRecord> LoadAll()
+    private List<AttemptRecord> LoadFrom(string directory)
     {
         var records = new List<AttemptRecord>();
-        if (!Directory.Exists(RecordsDirectory))
+        if (!Directory.Exists(directory))
             return records;
 
-        foreach (var file in Directory.EnumerateFiles(RecordsDirectory, "*.json"))
+        foreach (var file in Directory.EnumerateFiles(directory, "*.json"))
         {
             try
             {
@@ -67,26 +147,5 @@ public sealed class AttemptStore
             }
         }
         return records;
-    }
-
-    /// <summary>Turns the last 8 characters of an Id (or a full Id) into the full Id.</summary>
-    public string ResolveShortId(string shortId)
-    {
-        var key = (shortId ?? "").Trim().Trim('[', ']');
-        if (key.Length < 8)
-            throw new AttemptValidationException($"'{key}' is too short; pass the 8-character id shown by find_attempts.");
-
-        var matches = LoadAll()
-            .Where(r => r.Id.EndsWith(key, StringComparison.OrdinalIgnoreCase))
-            .Select(r => r.Id)
-            .Distinct()
-            .ToList();
-
-        return matches.Count switch
-        {
-            0 => throw new AttemptValidationException($"no record matches '{key}'."),
-            1 => matches[0],
-            _ => throw new AttemptValidationException($"'{key}' matches {matches.Count} records; pass the full id."),
-        };
     }
 }

@@ -17,6 +17,10 @@ if (options.Mode != RunMode.Mcp)
     return AttemptCommandLine.RunReport(options, Console.Out, Console.Error);
 
 var root = options.ProjectRoot;
+
+// Fetch others' records in the background if the last fetch is older than 6 hours.
+// Never blocks startup; at most 20 seconds; errors only go to stderr.
+_ = AttemptFetcher.StartBackgroundFetchIfStale(root, TimeSpan.FromSeconds(20), Console.Error);
 var builder = Host.CreateApplicationBuilder(new HostApplicationBuilderSettings
 {
     Args = [],
