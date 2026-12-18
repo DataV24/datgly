@@ -25,7 +25,7 @@ if (-not $Language) { $Language = $AmDefaultLanguage }
 $Language = $Language.ToLowerInvariant()
 if ($Language -notmatch '^[a-z]{2,3}$') { Fail "-Language takes a language code such as es or en, not '$Language'. Nothing was changed." }
 $settingsPath = Join-Path $directory '.claude\settings.local.json'
-$claudePath = Join-Path $directory 'CLAUDE.md'
+$localPath = Join-Path $directory $AmLocalFile
 try { $settings = Read-Settings $settingsPath }
 catch { Fail "$($_.Exception.Message) Nothing was changed." }
 
@@ -49,22 +49,23 @@ if (-not $exe) {
 
 # 3. Remember how things were, before touching them.
 if (-not $entry) {
-    $text = ''
-    $bytes = Read-Bytes $claudePath
-    if ($bytes) { $text = (Get-ByteEncoding $bytes).GetString($bytes) }
     $entry = [pscustomobject]@{
         path             = $directory
         gitRoot          = $null
         createdClaudeDir = -not (Test-Path -LiteralPath (Split-Path -Parent $settingsPath))
         settings         = New-FileRecord $settingsPath (Test-HasOurHooks $settings)
-        claudeMd         = New-FileRecord $claudePath $text.Contains($AmStart)
         exclude          = $null
     }
     $entries += $entry
 }
+# Earlier versions wrote the rule in CLAUDE.md and recorded no CLAUDE.local.md.
+if (-not $entry.PSObject.Properties['claudeLocal']) {
+    $entry | Add-Member claudeLocal (New-FileRecord $localPath (Read-Text $localPath).Contains($AmStart))
+}
 if ($git) {
     $entry.gitRoot = $git.Root
-    if (-not $entry.exclude) {
+    if ($entry.exclude) { $entry.exclude.lines = @($git.Lines) }
+    else {
         $record = New-FileRecord $git.Exclude $false
         $record | Add-Member path $git.Exclude
         $record | Add-Member lines @($git.Lines)
@@ -103,14 +104,22 @@ if ($git) {
     else { Write-Host "$($git.Exclude) already excludes them" }
 }
 
-# 7. The rule in CLAUDE.md.
-$bytes = Read-Bytes $claudePath
-$new = Get-TextWithRule $bytes $Language
-if ((ConvertTo-Base64 $new) -cne (ConvertTo-Base64 $bytes)) {
-    Set-TrackedFile $entry.claudeMd $claudePath $new
-    Write-Host "Wrote the usage rule in $claudePath"
+# 7. The rule in CLAUDE.local.md. A block that an earlier version left in CLAUDE.md goes first.
+if (Remove-LegacyRule $entry $directory) {
+    Write-Host "Removed the usage rule that an earlier version wrote in $(Join-Path $directory 'CLAUDE.md')"
 }
-else { Write-Host "The usage rule is already in $claudePath" }
+Save-Projects $entries
+$bytes = Read-Bytes $localPath
+$new = Get-LocalTextWithRule $directory $entry.gitRoot $Language
+if ((ConvertTo-Base64 $new) -cne (ConvertTo-Base64 $bytes)) {
+    Set-TrackedFile $entry.claudeLocal $localPath $new
+    if ($null -eq $bytes -and (Read-Text $localPath).StartsWith($AmAgentsImport)) {
+        Write-Host "Wrote the usage rule in $localPath, after an import of AGENTS.md so Claude Code keeps reading it"
+    }
+    else { Write-Host "Wrote the usage rule in $localPath" }
+}
+elseif (Test-RuleElsewhere $directory) { Write-Host "The usage rule is already in the project's instructions" }
+else { Write-Host "The usage rule is already in $localPath" }
 Save-Projects $entries
 
 # 8. The language of the records.

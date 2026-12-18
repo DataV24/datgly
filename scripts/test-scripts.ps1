@@ -45,7 +45,7 @@ function Write-File([string]$path, [string]$text, [bool]$bom = $false) {
 }
 
 function Get-Snapshot([string]$folder) {
-    $files = '.claude\settings.local.json', 'CLAUDE.md', '.git\info\exclude'
+    $files = '.claude\settings.local.json', 'CLAUDE.md', 'CLAUDE.local.md', '.git\info\exclude'
     return ($files | ForEach-Object { "$_=" + (ConvertTo-Base64 (Read-Bytes (Join-Path $folder $_))) }) -join ';'
 }
 
@@ -87,8 +87,12 @@ try {
         Assert (@($settings.hooks.Stop).Count -eq 1) 'Stop hook duplicated'
         Assert (@($settings.hooks.PostToolUseFailure).Count -eq 1) 'PostToolUseFailure hook duplicated'
         Assert (@($settings.hooks.UserPromptSubmit).Count -eq 1) 'UserPromptSubmit hook missing or duplicated'
-        Assert ((Count-Text (Join-Path $p 'CLAUDE.md') $AmStart) -eq 1) 'CLAUDE.md block duplicated'
+        Assert ((Count-Text (Join-Path $p 'CLAUDE.local.md') $AmStart) -eq 1) 'CLAUDE.local.md block duplicated'
+        Assert (-not (Test-Path (Join-Path $p 'CLAUDE.md'))) 'CLAUDE.md was created'
         Assert ((Count-Text (Join-Path $p '.git\info\exclude') '.attempts/') -eq 1) 'exclude line duplicated'
+        Assert ((Count-Text (Join-Path $p '.git\info\exclude') 'CLAUDE.local.md') -eq 1) 'CLAUDE.local.md not excluded, or excluded twice'
+        $status = & git -C $p status --porcelain --untracked-files=all
+        Assert (-not $status) "git sees what the install wrote: $status"
         Assert (@(Read-Projects | Where-Object { $_.path -eq $p }).Count -eq 1) 'project listed twice'
         Assert ((Get-LocalMcpCommand $p) -eq $fakeExe) 'MCP server not registered'
         Assert (-not (Test-Path (Join-Path $p '.gitignore'))) '.gitignore was created'
@@ -101,8 +105,10 @@ try {
         Write-File (Join-Path $p 'CLAUDE.md') ("# Reglas`n`n- Compilaci" + [char]0xF3 + 'n') $true
         Write-File (Join-Path $p '.attempts\records\one.json') '{}'
         $before = Get-Snapshot $p
+        $md = ConvertTo-Base64 (Read-Bytes (Join-Path $p 'CLAUDE.md'))
         Assert ((Run-Script 'install.ps1' $p) -eq 0) "install failed: $script:output"
         Assert ((Run-Script 'install.ps1' $p) -eq 0) "second install failed: $script:output"
+        Assert ((ConvertTo-Base64 (Read-Bytes (Join-Path $p 'CLAUDE.md'))) -ceq $md) 'the install changed CLAUDE.md'
         Assert ((Run-Script 'uninstall.ps1' $p) -eq 0) "uninstall failed: $script:output"
         Assert ((Get-Snapshot $p) -ceq $before) 'files differ from before the install'
         Assert (Test-Path (Join-Path $p '.attempts\records\one.json')) '.attempts was deleted'
@@ -137,7 +143,7 @@ try {
     Test-Case 'edits made after installing survive uninstall' {
         $p = New-Folder 'edited' -Git
         $file = Join-Path $p '.claude\settings.local.json'
-        $md = Join-Path $p 'CLAUDE.md'
+        $md = Join-Path $p 'CLAUDE.local.md'
         Write-File $file $otherHooks
         Write-File $md "# Mine`r`n"
         Assert ((Run-Script 'install.ps1' $p) -eq 0) "install failed: $script:output"
@@ -154,7 +160,7 @@ try {
         Assert (-not (Test-HasOurHooks $settings)) 'our hooks are still there'
         Assert (@($settings.hooks.Stop).Count -eq 1) 'the other Stop hook was lost'
         Assert (-not $settings.hooks.PostToolUseFailure) 'an empty event was left behind'
-        Assert ([System.IO.File]::ReadAllText($md) -ceq "# Mine`r`n- added later`r`n") 'CLAUDE.md is wrong'
+        Assert ([System.IO.File]::ReadAllText($md) -ceq "# Mine`r`n- added later`r`n") 'CLAUDE.local.md is wrong'
         $exclude = [System.IO.File]::ReadAllText((Join-Path $p '.git\info\exclude'))
         Assert ($exclude.Contains('mine.txt')) 'the added exclude line was lost'
         Assert (-not $exclude.Contains('.attempts/')) 'our exclude line is still there'
@@ -167,13 +173,14 @@ try {
         $md = Read-Bytes (Join-Path $p 'CLAUDE.md')
         Assert ((Run-Script 'install.ps1' $p) -eq 0) "install failed: $script:output"
         Assert ((ConvertTo-Base64 (Read-Bytes (Join-Path $p 'CLAUDE.md'))) -ceq (ConvertTo-Base64 $md)) 'CLAUDE.md changed'
+        Assert (-not (Test-Path (Join-Path $p 'CLAUDE.local.md'))) 'English next to a hand-written rule needs no CLAUDE.local.md'
         Assert ((Run-Script 'uninstall.ps1' $p) -eq 0) "uninstall failed: $script:output"
         Assert ((Count-Text (Join-Path $p '.git\info\exclude') '.attempts/') -eq 1) 'the existing exclude line was removed'
     }
 
-    Test-Case 'installing again replaces an old rule block' {
+    Test-Case 'installing again replaces an old rule block in CLAUDE.local.md' {
         $p = New-Folder 'old-rule' -Git
-        $md = Join-Path $p 'CLAUDE.md'
+        $md = Join-Path $p 'CLAUDE.local.md'
         Write-File $md "# Mine`r`n`r`n$AmStart`r`nan older rule`r`n$AmEnd`r`n- after`r`n"
         Assert ((Run-Script 'install.ps1' $p) -eq 0) "install failed: $script:output"
         $text = [System.IO.File]::ReadAllText($md)
@@ -181,9 +188,76 @@ try {
         Assert ((Count-Text $md $AmStart) -eq 1 -and $text.StartsWith('# Mine') -and $text.EndsWith("- after`r`n")) 'other text changed'
     }
 
+    Test-Case 'the block an earlier version wrote in CLAUDE.md moves to CLAUDE.local.md' {
+        $p = New-Folder 'legacy' -Git
+        $md = Join-Path $p 'CLAUDE.md'
+        $local = Join-Path $p 'CLAUDE.local.md'
+        $legacy = "# Mine`r`n`r`n$AmStart`r`nan older rule`r`n$AmEnd`r`n- after`r`n"
+        Write-File $md $legacy
+        Assert ((Run-Script 'install.ps1' $p) -eq 0) "install failed: $script:output"
+        Assert ([System.IO.File]::ReadAllText($md) -ceq "# Mine`r`n- after`r`n") "CLAUDE.md still has the block: $([System.IO.File]::ReadAllText($md))"
+        Assert ([System.IO.File]::ReadAllText($local).Contains($AmRule[0])) 'the rule is not in CLAUDE.local.md'
+        # An older install that is still in CLAUDE.md is removed by uninstall too.
+        Write-File $md $legacy
+        Assert ((Run-Script 'uninstall.ps1' $p) -eq 0) "uninstall failed: $script:output"
+        Assert ([System.IO.File]::ReadAllText($md) -ceq "# Mine`r`n- after`r`n") 'uninstall left the old block in CLAUDE.md'
+        Assert (-not (Test-Path $local)) 'CLAUDE.local.md was left behind'
+    }
+
+    Test-Case 'an older install recorded in projects.json is moved, and restores CLAUDE.md exactly' {
+        $p = New-Folder 'legacy-record' -Git
+        $md = Join-Path $p 'CLAUDE.md'
+        Write-File $md "# Mine`n"
+        $original = ConvertTo-Base64 (Read-Bytes $md)
+        Assert ((Run-Script 'install.ps1' $p) -eq 0) "install failed: $script:output"
+        # Rewrite the entry the way an earlier version left it: the block in CLAUDE.md, no claudeLocal.
+        $entries = @(Read-Projects)
+        $entry = $entries | Where-Object { $_.path -eq $p }
+        Restore-TrackedFile $entry.claudeLocal (Join-Path $p 'CLAUDE.local.md') | Out-Null
+        $entry.PSObject.Properties.Remove('claudeLocal')
+        $old = New-FileRecord $md $false
+        [System.IO.File]::WriteAllBytes($md, (Get-TextWithRule (Read-Bytes $md) 'en'))
+        $old.after = ConvertTo-Base64 (Read-Bytes $md)
+        $entry | Add-Member claudeMd $old
+        Save-Projects $entries
+        Assert ((Run-Script 'install.ps1' $p) -eq 0) "install over the old version failed: $script:output"
+        Assert ((ConvertTo-Base64 (Read-Bytes $md)) -ceq $original) 'CLAUDE.md was not restored'
+        Assert (Test-Path (Join-Path $p 'CLAUDE.local.md')) 'CLAUDE.local.md was not written'
+        Assert (-not (Read-Projects | Where-Object { $_.path -eq $p }).PSObject.Properties['claudeMd']) 'the old record was kept'
+        Assert ((Run-Script 'uninstall.ps1' $p) -eq 0) "uninstall failed: $script:output"
+        Assert ((ConvertTo-Base64 (Read-Bytes $md)) -ceq $original -and -not (Test-Path (Join-Path $p 'CLAUDE.local.md'))) 'files differ after uninstall'
+    }
+
+    Test-Case 'AGENTS.md is imported when there is no CLAUDE.md' {
+        $p = New-Folder 'agents' -Git
+        Write-File (Join-Path $p 'AGENTS.md') "# Agents`n"
+        $before = Get-Snapshot $p
+        Assert ((Run-Script 'install.ps1' $p) -eq 0) "install failed: $script:output"
+        $local = [System.IO.File]::ReadAllText((Join-Path $p 'CLAUDE.local.md'))
+        Assert ($local.StartsWith("$AmAgentsImport`r`n")) "CLAUDE.local.md does not start with the import: $local"
+        Assert ($local.Contains($AmRule[0])) 'the rule is missing'
+        Assert ((Run-Script 'install.ps1' $p) -eq 0) "second install failed: $script:output"
+        Assert ((Count-Text (Join-Path $p 'CLAUDE.local.md') $AmAgentsImport) -eq 1) 'the import was duplicated'
+        Assert ((Run-Script 'uninstall.ps1' $p) -eq 0) "uninstall failed: $script:output"
+        Assert ((Get-Snapshot $p) -ceq $before) 'files differ from before the install'
+
+        $q = New-Folder 'agents-and-claude' -Git
+        Write-File (Join-Path $q 'AGENTS.md') "# Agents`n"
+        Write-File (Join-Path $q 'CLAUDE.md') "# Claude`n"
+        Assert ((Run-Script 'install.ps1' $q) -eq 0) "install failed: $script:output"
+        Assert (-not [System.IO.File]::ReadAllText((Join-Path $q 'CLAUDE.local.md')).Contains($AmAgentsImport)) 'AGENTS.md imported next to a CLAUDE.md'
+
+        # A rule written by hand in AGENTS.md counts, since Claude Code reads it through the import.
+        $r = New-Folder 'agents-rule' -Git
+        Write-File (Join-Path $r 'AGENTS.md') ("- " + ($AmRule -join "`n  ") + "`n")
+        & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'install.ps1') -Project $r -Language es | Out-Null
+        $local = [System.IO.File]::ReadAllText((Join-Path $r 'CLAUDE.local.md'))
+        Assert ($local.StartsWith($AmAgentsImport) -and $local.Contains('in Spanish.') -and -not $local.Contains($AmRule[0])) "wrong CLAUDE.local.md: $local"
+    }
+
     Test-Case 'the language is saved, written in the rule, and kept' {
         $p = New-Folder 'language' -Git
-        $md = Join-Path $p 'CLAUDE.md'
+        $md = Join-Path $p 'CLAUDE.local.md'
         $config = Join-Path $p '.attempts\config.json'
         Assert ((Run-Script 'install.ps1' $p) -eq 0) "install failed: $script:output"
         Assert ((Get-ProjectLanguage $p) -ceq 'en') 'en is not the default'
@@ -193,7 +267,7 @@ try {
         Assert ((Run-Script 'install.ps1' $p) -eq 0) "reinstall failed: $script:output"
         Assert ((Get-ProjectLanguage $p) -ceq 'es') 'a reinstall forgot the language'
         Assert ([System.IO.File]::ReadAllText($md).Contains('in Spanish.')) 'the rule does not name Spanish'
-        Assert ((Count-Text $md $AmStart) -eq 1) 'CLAUDE.md block duplicated'
+        Assert ((Count-Text $md $AmStart) -eq 1) 'CLAUDE.local.md block duplicated'
         & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'install.ps1') -Project $p -Language 'no such' | Out-Null
         Assert ($LASTEXITCODE -ne 0 -and (Get-ProjectLanguage $p) -ceq 'es') 'a bad code was accepted'
         Assert ((Run-Script 'uninstall.ps1' $p) -eq 0) "uninstall failed: $script:output"
@@ -203,10 +277,13 @@ try {
     Test-Case 'next to a hand-written rule only the language is added' {
         $p = New-Folder 'manual-es' -Git
         $md = Join-Path $p 'CLAUDE.md'
+        $local = Join-Path $p 'CLAUDE.local.md'
         Write-File $md ("- " + ($AmRule -join "`n  ") + "`n")
+        $before = ConvertTo-Base64 (Read-Bytes $md)
         & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'install.ps1') -Project $p -Language es | Out-Null
-        Assert ((Count-Text $md $AmRule[0]) -eq 1) 'the rule was duplicated'
-        Assert ((Count-Text $md 'in Spanish.') -eq 1) 'the language was not added'
+        Assert ((ConvertTo-Base64 (Read-Bytes $md)) -ceq $before) 'CLAUDE.md changed'
+        Assert ((Count-Text $local $AmRule[0]) -eq 0) 'the rule was duplicated in CLAUDE.local.md'
+        Assert ((Count-Text $local 'in Spanish.') -eq 1) 'the language was not added'
     }
 
     Test-Case 'a folder without git installs with a warning' {
@@ -226,7 +303,7 @@ try {
         Assert ((Run-Script 'install.ps1' $b) -eq 0) "install b failed: $script:output"
         Write-File (Join-Path $a '.attempts\x') 'x'
         $status = & git -C $repo status --porcelain --untracked-files=all
-        Assert (-not ($status -match 'attempts/|settings\.local')) "not excluded: $status"
+        Assert (-not ($status -match 'attempts/|settings\.local|CLAUDE\.local')) "not excluded: $status"
         Assert ((Run-Script 'uninstall.ps1' $a) -eq 0) "uninstall a failed: $script:output"
         $status = & git -C $repo status --porcelain --untracked-files=all
         Assert (-not ($status -match 'b/\.claude')) "b lost its exclude line: $status"

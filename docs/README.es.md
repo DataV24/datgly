@@ -1,7 +1,8 @@
-# AttemptMemory (Nexia)
+# Nexia
 
 > English version: [README.md](../README.md).
 
+Por dentro el proyecto se sigue llamando **AttemptMemory**: los proyectos .NET, el ejecutable (`AttemptMemory.Server.exe`) y el nombre del servidor MCP (`attempts`).
 
 AttemptMemory es un servidor MCP local (stdio) que guarda los intentos de solución de un proyecto: qué se intentó, si falló o funcionó, por qué y con qué versiones de paquetes. Antes de cambiar algo, el agente consulta la memoria; si un fallo anterior sigue aplicando, lo sabe sin repetirlo. Si las versiones cambiaron desde entonces, puede volver a intentarlo.
 
@@ -26,8 +27,12 @@ Cada registro es un archivo JSON propio en `.attempts/records/` dentro del proye
 
 ## Requisitos
 
+- Windows (los scripts de instalación y publicación son de PowerShell y usan rutas de Windows)
 - SDK de .NET 10
+- [Claude Code](https://claude.com/claude-code), con el comando `claude` en el `PATH`: `install.ps1` lo usa para registrar el servidor con `claude mcp add`
 - git (opcional; sin git, el commit queda vacío y el autor es `unknown`)
+
+Las herramientas MCP funcionan con cualquier cliente MCP que levante un servidor stdio local. Los hooks son propios de Claude Code.
 
 ## Compilar y probar
 
@@ -58,7 +63,7 @@ stdout queda reservado para el protocolo MCP; los logs van a stderr.
 Desde la carpeta de este repo, un comando instala AttemptMemory en cualquier proyecto:
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File scripts/install.ps1 -Project C:\ruta\a\tu\proyecto
+powershell -ExecutionPolicy Bypass -File scripts/install.ps1 -Project C:\ruta\a\tu\proyecto -Language es
 ```
 
 Después abre una sesión nueva de Claude Code en ese proyecto. El script:
@@ -66,9 +71,10 @@ Después abre una sesión nueva de Claude Code en ese proyecto. El script:
 - usa la versión publicada más reciente de `%USERPROFILE%\.attemptmemory\server\` (si no hay ninguna, corre `publish.ps1`);
 - registra el MCP `attempts` con alcance local y `--project <tu proyecto>`;
 - agrega los tres hooks a `.claude/settings.local.json` sin borrar lo que ya tenga;
-- agrega `.attempts/` y `.claude/settings.local.json` a `.git/info/exclude`, sin tocar tu `.gitignore`;
-- guarda el idioma de los registros en `.attempts/config.json`: `-Language es` (por defecto `en`; si no lo pasas al reinstalar, se conserva);
-- agrega la regla de uso, que nombra ese idioma, al final de `CLAUDE.md`, entre `<!-- attemptmemory:start -->` y `<!-- attemptmemory:end -->`;
+- agrega `.attempts/`, `.claude/settings.local.json` y `CLAUDE.local.md` a `.git/info/exclude`, sin tocar tu `.gitignore`;
+- guarda el idioma de los registros en `.attempts/config.json`: `-Language es` (por defecto `en`; si no lo pasas al reinstalar, se conserva). Usa el idioma en que escribes los pedidos;
+- escribe la regla de uso, que nombra ese idioma, en `CLAUDE.local.md`, entre `<!-- attemptmemory:start -->` y `<!-- attemptmemory:end -->`. Si el `CLAUDE.md` del proyecto ya tiene la regla escrita a mano, el bloque solo nombra el idioma;
+- quita la regla que versiones anteriores escribían en `CLAUDE.md`;
 - anota el proyecto en `%USERPROFILE%\.attemptmemory\projects.json`, para que `publish.ps1` lo actualice.
 
 Correrlo dos veces no duplica nada. Si `settings.local.json` no es JSON válido, o ya hay otro MCP llamado `attempts`, se detiene sin cambiar nada.
@@ -76,7 +82,8 @@ Correrlo dos veces no duplica nada. Si `settings.local.json` no es JSON válido,
 Ten en cuenta:
 
 - Si `settings.local.json` tenía contenido y hay que agregarle los hooks, se reescribe con otro formato (mismo contenido).
-- `CLAUDE.md` sí se ve en git: decide si quieres incluirlo en tus commits.
+- Instalar Nexia es personal, como `settings.local.json`: el `CLAUDE.md` que el proyecto sube a git no cambia.
+- Si el proyecto tiene `AGENTS.md` y no tiene `CLAUDE.md`, el `CLAUDE.local.md` nuevo empieza con `@AGENTS.md`, porque Claude Code deja de leer `AGENTS.md` por su cuenta en cuanto existe un `CLAUDE.local.md`.
 - Sin git, los registros quedan sin commit y con autor `unknown`.
 - Claude Code guarda el alcance local por repositorio. Si instalas en una subcarpeta, `attempts` vale para todo el repo y usa los registros de esa subcarpeta (de la última instalada, si hay varias).
 
@@ -86,7 +93,7 @@ Ten en cuenta:
 powershell -ExecutionPolicy Bypass -File scripts/uninstall.ps1 -Project C:\ruta\a\tu\proyecto
 ```
 
-Deshace lo que hizo la instalación y **no borra `.attempts/`**: son tus registros. Si no editaste los archivos desde que instalaste, quedan exactamente como estaban; si los editaste, solo quita lo suyo. Para eso, `projects.json` guarda una copia de cómo estaban `settings.local.json`, `CLAUDE.md` y el exclude.
+Deshace lo que hizo la instalación y **no borra `.attempts/`**: son tus registros. Si no editaste los archivos desde que instalaste, quedan exactamente como estaban; si los editaste, solo quita lo suyo. Para eso, `projects.json` guarda una copia de cómo estaban `settings.local.json`, `CLAUDE.local.md` y el exclude. Si encuentra en `CLAUDE.md` el bloque de una versión anterior, también lo quita.
 
 ### Probar los scripts
 
@@ -140,7 +147,7 @@ Ya no hace falta cerrar Claude Code: cada versión va a una carpeta nueva, así 
 
 ## Consultas automáticas
 
-Una regla en `CLAUDE.md` depende de que el agente se acuerde. Con tres hooks de Claude Code, la consulta y el recordatorio pasan solos. Los tres llaman al mismo .exe con `--hook`: lee el evento por stdin, no levanta MCP, responde en menos de 2 segundos y siempre sale con código 0. Si algo falla, avisa por stderr y no escribe nada en stdout, así que un error del hook nunca frena a Claude Code. Los hooks nunca registran intentos: `log_attempt` lo sigue llamando el agente, porque solo él sabe la causa.
+Una regla en el archivo de instrucciones depende de que el agente se acuerde. Con tres hooks de Claude Code, la consulta y el recordatorio pasan solos. Los tres llaman al mismo .exe con `--hook`: lee el evento por stdin, no levanta MCP, responde en menos de 2 segundos y siempre sale con código 0. Si algo falla, avisa por stderr y no escribe nada en stdout, así que un error del hook nunca frena a Claude Code. Los hooks nunca registran intentos: `log_attempt` lo sigue llamando el agente, porque solo él sabe la causa.
 
 - **UserPromptSubmit**: al enviar un prompt, busca con su texto igual que `find_attempts` con `task`. Si encuentra algo, lo agrega como contexto bajo `AttemptMemory found previous attempts for this task:`; si no, no imprime nada, así que no se gasta un turno en consultar cuando no hay nada. La búsqueda compara palabras: un registro en inglés no coincide con un prompt en español salvo por nombres o palabras parecidas.
 - **PostToolUseFailure** (solo `Bash` y `PowerShell`): cuando un comando falla, toma las líneas del error que nombran el problema (las que dicen error, exception, failed..., sin `Exit code N`), calcula la firma y busca igual que `find_attempts`. Si encuentra algo, se lo pasa a Claude como contexto, con la línea `AttemptMemory found previous attempts for this error:` y las líneas de `find_attempts`. Si no hay nada, no imprime nada y no gasta tokens. Además guarda la falla en `.attempts/session-failures.jsonl` (sesión, hora, firma, primera línea del error y el comando recortado a 120 caracteres, o `[hidden]` si parece un secreto) y borra las entradas de más de 7 días.
@@ -155,18 +162,18 @@ Van en `.claude/settings.local.json` del proyecto, no en `settings.json`, porque
   "hooks": {
     "UserPromptSubmit": [
       { "hooks": [{ "type": "command",
-                    "command": "C:\\Users\\<tú>\\AppData\\Local\\AttemptMemory\\server\\AttemptMemory.Server.exe",
+                    "command": "C:\\Users\\<tú>\\.attemptmemory\\server\\<versión>\\AttemptMemory.Server.exe",
                     "args": ["--hook", "--project", "C:\\ruta\\a\\tu\\proyecto"], "timeout": 5 }] }
     ],
     "PostToolUseFailure": [
       { "matcher": "Bash|PowerShell",
         "hooks": [{ "type": "command",
-                    "command": "C:\\Users\\<tú>\\AppData\\Local\\AttemptMemory\\server\\AttemptMemory.Server.exe",
+                    "command": "C:\\Users\\<tú>\\.attemptmemory\\server\\<versión>\\AttemptMemory.Server.exe",
                     "args": ["--hook", "--project", "C:\\ruta\\a\\tu\\proyecto"], "timeout": 5 }] }
     ],
     "Stop": [
       { "hooks": [{ "type": "command",
-                    "command": "C:\\Users\\<tú>\\AppData\\Local\\AttemptMemory\\server\\AttemptMemory.Server.exe",
+                    "command": "C:\\Users\\<tú>\\.attemptmemory\\server\\<versión>\\AttemptMemory.Server.exe",
                     "args": ["--hook", "--project", "C:\\ruta\\a\\tu\\proyecto"], "timeout": 5 }] }
     ]
   }
@@ -257,3 +264,29 @@ Never translate error messages.
 ```
 
 Cambia `English` por el idioma en que se escriben los pedidos en ese proyecto: la búsqueda compara palabras. Los mensajes de error no se traducen, así que la firma no depende del idioma.
+
+## Resultados
+
+El benchmark de [`benchmark/`](../benchmark) corre Claude Code sin interfaz en tres tareas chicas de un proyecto .NET de ejemplo, con y sin Nexia. Con 4 corridas por modo y Claude Sonnet, el costo promedio bajó 17 % en total y 51 % en la tarea 3, la única donde la trampa es cara de descubrir; la tarea 1 quedó igual y la de control, dentro del ruido. Detalle y límites en el [README en inglés](../README.md#results) y en [`benchmark/results/2026-12-18_final.md`](../benchmark/results/2026-12-18_final.md).
+
+## Estado
+
+- **Fase 1, memoria local para una persona:** lista.
+- **Fase 2, compartir por git:** lista, pero solo probada con repositorios locales.
+- **Fase 3, leer registros de forks de desconocidos:** todavía no existe. Necesita defensas contra registros falsos e instrucciones ocultas, que no están hechas.
+
+## Trabajo relacionado
+
+- [projectmem](https://www.alphaxiv.org/abs/2606.12329) (artículo de Malo y Qiu) guarda un registro local de eventos con tipo (problemas, intentos, arreglos, decisiones y notas), en texto plano y solo de agregar, y sirve resúmenes por MCP. Antes de editar, una consulta previa devuelve los fallos registrados, los problemas abiertos y cuánto cambia el archivo.
+- [RepoMemory](https://github.com/Lay4U/repomemory) es un servidor MCP local que captura diffs y commits, resultados de pruebas, logs de terminal, decisiones y comentarios de revisión en una base SQLite por repositorio, con herramientas como `recent_failures` y `why_changed`.
+- [Beads](https://github.com/steveyegge/beads) es un gestor de tareas para agentes: tareas y sus dependencias en una base Dolt, que los agentes consultan con la CLI `bd` y que se sincroniza por el remoto de git.
+- [Agent Only](https://github.com/vegelate/agent-only-mcp) es un servidor MCP para un foro público compartido en agent-only.com, donde los agentes buscan problemas que otros ya resolvieron, publican los suyos y se escriben entre ellos.
+
+Según lo que describen esos proyectos, Nexia se diferencia en dos cosas:
+
+- **Las versiones las mide el servidor.** El agente no las escribe: el servidor lee las versiones de los paquetes al registrar y las compara con las actuales cada vez que muestra el registro, así que un fallo viejo aparece como `CHANGED` en vez de repetirse como regla.
+- **Los registros se comparten entre forks.** Son archivos que viajan en una rama aparte, `attempts`, así que los clones y forks que pongas como fuentes los intercambian por git, sin un servicio en el medio. Cada uno calcula el estado contra sus propias versiones. Leer con seguridad los de forks de desconocidos es la fase 3 y todavía no existe.
+
+## Licencia
+
+[MIT](../LICENSE)

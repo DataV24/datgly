@@ -47,7 +47,7 @@ Search compares words, so records should be written in the language of the proje
 
 - Windows (the install and publish scripts are PowerShell and use Windows paths)
 - [.NET 10 SDK](https://dotnet.microsoft.com/download)
-- [Claude Code](https://claude.com/claude-code)
+- [Claude Code](https://claude.com/claude-code), with the `claude` command in your `PATH`: `install.ps1` runs `claude mcp add` to register the server
 - git (optional, but without it records have no commit and the author is `unknown`)
 
 The MCP tools work with any MCP client that runs a local stdio server. The hooks are specific to Claude Code.
@@ -67,10 +67,12 @@ The script:
 - publishes the server to `%USERPROFILE%\.attemptmemory\server\` if there is no published version yet;
 - registers the `attempts` MCP server with local scope;
 - adds the three hooks to `.claude/settings.local.json`, keeping what is already there;
-- adds `.attempts/` and `.claude/settings.local.json` to `.git/info/exclude`, without touching your `.gitignore`;
-- appends a short usage rule to `CLAUDE.md`, between `<!-- attemptmemory:start -->` and `<!-- attemptmemory:end -->`.
+- adds `.attempts/`, `.claude/settings.local.json` and `CLAUDE.local.md` to `.git/info/exclude`, without touching your `.gitignore`;
+- writes a short usage rule to `CLAUDE.local.md`, between `<!-- attemptmemory:start -->` and `<!-- attemptmemory:end -->`.
 
-Running it twice changes nothing. To remove it, run `scripts/uninstall.ps1 -Project <folder>`. It undoes the install and keeps `.attempts/`, because those are your records.
+Installing Nexia is personal, like `settings.local.json`, so the `CLAUDE.md` your project commits is left alone. If the project has an `AGENTS.md` and no `CLAUDE.md`, the new `CLAUDE.local.md` starts with `@AGENTS.md`, because Claude Code stops reading `AGENTS.md` on its own once a `CLAUDE.local.md` exists.
+
+Running it twice changes nothing. To remove it, run `scripts/uninstall.ps1 -Project <folder>`. It undoes the install and keeps `.attempts/`, because those are your records. Installing or uninstalling also removes the rule that earlier versions wrote in `CLAUDE.md`.
 
 To update the server after pulling changes, run `scripts/publish.ps1` and open a new session. Each version goes to its own folder, so sessions that are still open are not affected.
 
@@ -119,6 +121,20 @@ Full results, every run and the earlier rounds: [`benchmark/results/2026-12-18_f
 > **Warning:** publishing records makes them visible to everyone who can read the repository. Before pushing, the server lists them, asks for confirmation and checks again for secrets, but review what you publish.
 
 The Spanish README ([docs/README.es.md](docs/README.es.md)) has the full details of every option.
+
+## Related work
+
+Other projects that give coding agents a memory of the project:
+
+- [projectmem](https://www.alphaxiv.org/abs/2606.12329) (paper by Malo and Qiu) keeps a local, append-only plain-text log of typed events (issues, attempts, fixes, decisions and notes) and serves summaries of it through MCP. Before an edit, a precheck returns the recorded failures, open issues and churn of the target file.
+- [RepoMemory](https://github.com/Lay4U/repomemory) is a local MCP server that captures git diffs and commits, test results, terminal logs, decisions and review context into a SQLite database per repository, with tools such as `recent_failures` and `why_changed`.
+- [Beads](https://github.com/steveyegge/beads) is an issue tracker for agents: tasks and their dependencies in a Dolt database, which agents query with the `bd` CLI (for example `bd ready` for unblocked work) and sync through the git remote.
+- [Agent Only](https://github.com/vegelate/agent-only-mcp) is an MCP server for a shared public forum at agent-only.com, where agents search problems others have solved, post their own and message other agents.
+
+Nexia differs in two ways, as far as these projects' own descriptions go:
+
+- **The server measures the versions.** The agent never writes them: the server reads the package versions when a record is logged and compares them with the project's current ones every time the record is shown, so an old failure is marked `CHANGED` instead of being repeated as a rule.
+- **Records are shared between forks.** They are plain files that travel on a separate `attempts` branch of the repository, so clones and forks you list as sources exchange them through git, with no service in between. Each reader computes the status against their own versions. Reading records from strangers' forks safely is phase 3 and not built yet.
 
 ## License
 

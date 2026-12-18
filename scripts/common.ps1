@@ -167,6 +167,8 @@ function Set-TrackedFile($record, [string]$path, [byte[]]$new) {
 # Puts the original bytes back if the file is still what we left. Returns $false if it is not.
 function Restore-TrackedFile($record, [string]$path) {
     if (-not $record.restorable) { return $false }
+    # Never written: there is nothing of ours to undo.
+    if ($null -eq $record.after) { return $false }
     if ((ConvertTo-Base64 (Read-Bytes $path)) -cne $record.after) { return $false }
     if ($record.existed) { [System.IO.File]::WriteAllBytes($path, [Convert]::FromBase64String($record.before)) }
     else { Remove-Item -LiteralPath $path -Force }
@@ -325,9 +327,79 @@ function Test-HasRule([string]$text) {
     return $flat.Contains(($AmRule -join ' '))
 }
 
+# The block goes in CLAUDE.local.md: installing is personal, and the CLAUDE.md in git stays as it is.
+$AmLocalFile = 'CLAUDE.local.md'
+$AmAgentsImport = '@AGENTS.md'
+
+function Read-Text([string]$path) {
+    $bytes = Read-Bytes $path
+    if ($null -eq $bytes) { return '' }
+    return (Get-ByteEncoding $bytes).GetString($bytes)
+}
+
+# True if an instruction file that Claude Code already reads has the rule written by hand.
+function Test-RuleElsewhere([string]$directory) {
+    $files = @('CLAUDE.md', '.claude\CLAUDE.md' | ForEach-Object { Join-Path $directory $_ } | Where-Object { Test-Path -LiteralPath $_ })
+    # Claude Code reads AGENTS.md only where there is no CLAUDE.md.
+    if ($files.Count -eq 0) { $files = @(Join-Path $directory 'AGENTS.md') }
+    foreach ($file in $files) {
+        $text = Read-Text $file
+        $block = [regex]::Match($text, [regex]::Escape($AmStart) + '[\s\S]*?' + [regex]::Escape($AmEnd))
+        if ($block.Success) { $text = $text.Remove($block.Index, $block.Length) }
+        if ($text -and (Test-HasRule $text)) { return $true }
+    }
+    return $false
+}
+
+# Claude Code stops reading AGENTS.md as soon as a CLAUDE.local.md exists, unless a CLAUDE.md exists
+# already. True if the folder has AGENTS.md and no CLAUDE.md, .claude\CLAUDE.md or CLAUDE.local.md
+# in it or in a parent up to the repository root.
+function Test-NeedsAgentsImport([string]$directory, [string]$gitRoot) {
+    if (-not (Test-Path -LiteralPath (Join-Path $directory 'AGENTS.md'))) { return $false }
+    $folder = $directory
+    while ($folder) {
+        foreach ($name in 'CLAUDE.md', '.claude\CLAUDE.md', $AmLocalFile) {
+            if (Test-Path -LiteralPath (Join-Path $folder $name)) { return $false }
+        }
+        if (-not $gitRoot -or $folder -eq $gitRoot) { break }
+        $parent = Split-Path -Parent $folder
+        if (-not $parent -or $parent -eq $folder) { break }
+        $folder = $parent.TrimEnd('\')
+    }
+    return $true
+}
+
+# The new bytes of CLAUDE.local.md: the block, and the AGENTS.md import when the file is new and needs it.
+function Get-LocalTextWithRule([string]$directory, [string]$gitRoot, [string]$language) {
+    $path = Join-Path $directory $AmLocalFile
+    $bytes = Read-Bytes $path
+    $elsewhere = Test-RuleElsewhere $directory
+    $new = Get-TextWithRule $bytes $language $elsewhere
+    if ($null -eq $bytes -and $null -ne $new -and (Test-NeedsAgentsImport $directory $gitRoot)) {
+        $new = Get-TextWithRule ($AmUtf8.GetBytes($AmAgentsImport + "`r`n")) $language $elsewhere
+    }
+    return , $new
+}
+
+# Takes out the block that earlier versions wrote in CLAUDE.md. Returns $true if it did.
+function Remove-LegacyRule($entry, [string]$directory) {
+    $path = Join-Path $directory 'CLAUDE.md'
+    $record = $null
+    if ($entry -and $entry.PSObject.Properties['claudeMd']) {
+        $record = $entry.claudeMd
+        $entry.PSObject.Properties.Remove('claudeMd')
+    }
+    if ($record -and (Restore-TrackedFile $record $path)) { return $true }
+    if (-not (Remove-Rule $path)) { return $false }
+    if ($record -and -not $record.existed -and -not (Read-Text $path).Trim()) {
+        Remove-Item -LiteralPath $path -Force
+    }
+    return $true
+}
+
 # Writes the block: appends it, or rewrites the one already there. Every other byte stays.
 # Next to a hand-written rule the block only names the language, and English needs no block.
-function Get-TextWithRule($bytes, [string]$language = $AmDefaultLanguage) {
+function Get-TextWithRule($bytes, [string]$language = $AmDefaultLanguage, [bool]$ruleElsewhere = $false) {
     $encoding = Get-ByteEncoding $bytes
     $text = ''
     if ($bytes) { $text = $encoding.GetString($bytes) }
@@ -336,7 +408,7 @@ function Get-TextWithRule($bytes, [string]$language = $AmDefaultLanguage) {
     $block = [regex]::Match($text, [regex]::Escape($AmStart) + '[\s\S]*?' + [regex]::Escape($AmEnd))
     $outside = $text
     if ($block.Success) { $outside = $text.Remove($block.Index, $block.Length) }
-    $byHand = Test-HasRule $outside
+    $byHand = $ruleElsewhere -or (Test-HasRule $outside)
     $lines = @(Get-LanguageRule $language)
     if (-not $byHand) { $lines = @($AmRule) + $lines }
     $add = (@($AmStart) + $lines + @($AmEnd)) -join $eol
@@ -377,12 +449,16 @@ function Get-GitContext([string]$directory) {
     if (-not [System.IO.Path]::IsPathRooted($exclude)) { $exclude = Join-Path $directory $exclude }
     $prefix = $lines[1].Trim()
     $settingsLine = '.claude/settings.local.json'
-    if ($prefix) { $settingsLine = '/' + $prefix + $settingsLine }
+    $localLine = $AmLocalFile
+    if ($prefix) {
+        $settingsLine = '/' + $prefix + $settingsLine
+        $localLine = '/' + $prefix + $localLine
+    }
     return [pscustomobject]@{
         Root    = Resolve-ProjectPath $lines[0].Trim()
         Prefix  = $prefix
         Exclude = [System.IO.Path]::GetFullPath($exclude)
-        Lines   = @('.attempts/', $settingsLine)
+        Lines   = @('.attempts/', $settingsLine, $localLine)
     }
 }
 

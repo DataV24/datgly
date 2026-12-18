@@ -99,17 +99,23 @@ if ((Test-Path -LiteralPath $attempts) -and -not (Get-ChildItem -LiteralPath $at
     Remove-Item -LiteralPath $attempts -Force
 }
 
-# 4. CLAUDE.md.
-$claudePath = Join-Path $directory 'CLAUDE.md'
-if (Restore-TrackedFile $entry.claudeMd $claudePath) {
-    if ($entry.claudeMd.existed) { Write-Host "Restored $claudePath" } else { Write-Host "Deleted $claudePath" }
+# 4. CLAUDE.local.md, and the block that an earlier version wrote in CLAUDE.md.
+$localPath = Join-Path $directory $AmLocalFile
+$local = $null
+if ($entry.PSObject.Properties['claudeLocal']) { $local = $entry.claudeLocal }
+if ($local -and (Restore-TrackedFile $local $localPath)) {
+    if ($local.existed) { Write-Host "Restored $localPath" } else { Write-Host "Deleted $localPath" }
 }
-elseif (Remove-Rule $claudePath) {
-    $bytes = Read-Bytes $claudePath
-    if (-not $entry.claudeMd.existed -and -not (Get-ByteEncoding $bytes).GetString($bytes).Trim()) {
-        Remove-Item -LiteralPath $claudePath -Force
+elseif (Remove-Rule $localPath) {
+    # Left with nothing, or with only the AGENTS.md import it was created with, a file we created goes.
+    $rest = (Read-Text $localPath).Trim()
+    if ($local -and -not $local.existed -and (-not $rest -or $rest -ceq $AmAgentsImport)) {
+        Remove-Item -LiteralPath $localPath -Force
     }
-    Write-Host "Removed the usage rule from $claudePath"
+    Write-Host "Removed the usage rule from $localPath"
+}
+if (Remove-LegacyRule $entry $directory) {
+    Write-Host "Removed the usage rule that an earlier version wrote in $(Join-Path $directory 'CLAUDE.md')"
 }
 
 Save-Projects $others

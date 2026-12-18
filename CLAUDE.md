@@ -19,8 +19,3 @@ Servidor MCP local (stdio) que guarda los intentos de solución de un proyecto y
   specific. If something took 2 or more tries, call
   mcp__attempts__log_attempt when done. If they are not in your tool
   list, load them with tool search by name.
-
-<!-- attemptmemory:start -->
-For AttemptMemory, write goal, attempt, cause and search text in Spanish.
-Never translate error messages.
-<!-- attemptmemory:end -->
