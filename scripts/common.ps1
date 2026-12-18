@@ -5,12 +5,14 @@ $AmRoot = Join-Path $env:USERPROFILE '.attemptmemory'
 $AmServerRoot = Join-Path $AmRoot 'server'
 $AmProjectsFile = Join-Path $AmRoot 'projects.json'
 $AmUtf8 = New-Object System.Text.UTF8Encoding $false
+$AmHookEvents = 'UserPromptSubmit', 'PostToolUseFailure', 'Stop'
 $AmStart = '<!-- attemptmemory:start -->'
 $AmEnd = '<!-- attemptmemory:end -->'
 # The same rule as this repo's CLAUDE.md (test-scripts.ps1 checks that they match).
 $AmRule = @(
-    'Before a non-trivial change, and whenever an error appears, call'
-    'mcp__attempts__find_attempts. If something took 2 or more tries, call'
+    'Lines from AttemptMemory about earlier attempts may appear in your context:'
+    'use them. Call mcp__attempts__find_attempts only to search for something'
+    'specific. If something took 2 or more tries, call'
     'mcp__attempts__log_attempt when done. If they are not in your tool'
     'list, load them with tool search by name.'
 )
@@ -229,7 +231,7 @@ function Test-OurHook($hook) {
 }
 
 function Test-HasOurHooks($settings) {
-    foreach ($name in 'PostToolUseFailure', 'Stop') {
+    foreach ($name in $AmHookEvents) {
         foreach ($group in @($settings.hooks.$name)) {
             foreach ($hook in @($group.hooks)) { if ($hook -and (Test-OurHook $hook)) { return $true } }
         }
@@ -242,7 +244,7 @@ function Add-OurHooks($settings, [string]$exe, [string]$directory) {
     if (-not $settings.hooks) {
         $settings | Add-Member -NotePropertyName hooks -NotePropertyValue ([pscustomobject]@{}) -Force
     }
-    foreach ($name in 'PostToolUseFailure', 'Stop') {
+    foreach ($name in $AmHookEvents) {
         $found = $false
         foreach ($group in @($settings.hooks.$name)) {
             foreach ($hook in @($group.hooks)) {
@@ -266,7 +268,7 @@ function Add-OurHooks($settings, [string]$exe, [string]$directory) {
 
 # Removes only our hooks, and only the containers that this leaves empty.
 function Remove-OurHooks($settings) {
-    foreach ($name in 'PostToolUseFailure', 'Stop') {
+    foreach ($name in $AmHookEvents) {
         if (-not $settings.hooks.$name) { continue }
         $removed = $false
         $groups = @(foreach ($group in @($settings.hooks.$name)) {
@@ -299,10 +301,14 @@ function Get-TextWithRule($bytes) {
     $encoding = Get-ByteEncoding $bytes
     $text = ''
     if ($bytes) { $text = $encoding.GetString($bytes) }
-    if (Test-HasRule $text) { return , [byte[]]$bytes }
     $eol = "`r`n"
     if ($text.Contains("`n") -and -not $text.Contains("`r`n")) { $eol = "`n" }
     $add = (@($AmStart) + $AmRule + @($AmEnd)) -join $eol
+    $block = [regex]::Match($text, [regex]::Escape($AmStart) + '[\s\S]*?' + [regex]::Escape($AmEnd))
+    if ($block.Success -and ($block.Value -replace "`r", '') -cne ($add -replace "`r", '')) {
+        return , [byte[]]$encoding.GetBytes($text.Remove($block.Index, $block.Length).Insert($block.Index, $add))
+    }
+    if (Test-HasRule $text) { return , [byte[]]$bytes }
     $add += $eol
     if ($text) {
         if (-not $text.EndsWith("`n")) { $add = $eol + $add }
@@ -394,7 +400,7 @@ function Update-Project([string]$directory, [string]$exe, $entry) {
         }
         [System.IO.File]::WriteAllBytes($settings, $new)
         Write-Host "Updated $count hook command(s) in $settings"
-        if ($count -lt 2) { Write-Host "warning: expected 2 hook commands (PostToolUseFailure and Stop); run scripts/install.ps1 -Project `"$directory`"." -ForegroundColor Yellow }
+        if ($count -lt 3) { Write-Host "warning: expected 3 hook commands (UserPromptSubmit, PostToolUseFailure and Stop); run scripts/install.ps1 -Project `"$directory`"." -ForegroundColor Yellow }
     }
     else {
         Write-Host "warning: $settings does not exist; run scripts/install.ps1 -Project `"$directory`"." -ForegroundColor Yellow

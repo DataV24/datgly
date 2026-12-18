@@ -39,11 +39,12 @@ public static class AttemptReport
         int Count(AttemptOutcome o) => records.Count(r => r.Outcome == o);
         var finds = usage.Where(u => u.Tool == "find_attempts").ToList();
         var logs = usage.Where(u => u.Tool == "log_attempt").ToList();
-        var tools = usage.Where(u => u.Tool is not (AttemptHook.FailureTool or AttemptHook.StopTool)).ToList();
+        var tools = usage.Where(u => u.Tool is not (AttemptHook.FailureTool or AttemptHook.StopTool or AttemptHook.PromptTool)).ToList();
         var average = tools.Count == 0 ? 0 : tools.Average(u => u.ResponseChars);
 
         var failures = usage.Where(u => u.Tool == AttemptHook.FailureTool).ToList();
         var reminders = usage.Where(u => u.Tool == AttemptHook.StopTool).ToList();
+        var prompts = usage.Where(u => u.Tool == AttemptHook.PromptTool).ToList();
         // usage.jsonl has no session, so a reminder counts as answered when a log_attempt follows within 30 minutes.
         var answered = reminders.Count(r => logs.Any(l => l.Ok && l.Time >= r.Time && l.Time <= r.Time + ReminderWindow));
 
@@ -53,6 +54,7 @@ public static class AttemptReport
             $"log_attempt calls: {logs.Count}",
             $"rejections: {tools.Count(u => !u.Ok)}",
             $"average responseChars: {average.ToString("0.0", CultureInfo.InvariantCulture)}",
+            $"hook prompts seen: {prompts.Count} (with results: {prompts.Count(p => p.Results > 0)})",
             $"hook failures seen: {failures.Count} (with results: {failures.Count(f => f.Results > 0)})",
             $"stop reminders: {reminders.Count} (followed by log_attempt: {answered})");
     }

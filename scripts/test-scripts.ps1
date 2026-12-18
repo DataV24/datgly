@@ -86,6 +86,7 @@ try {
         $settings = Read-Settings (Join-Path $p '.claude\settings.local.json')
         Assert (@($settings.hooks.Stop).Count -eq 1) 'Stop hook duplicated'
         Assert (@($settings.hooks.PostToolUseFailure).Count -eq 1) 'PostToolUseFailure hook duplicated'
+        Assert (@($settings.hooks.UserPromptSubmit).Count -eq 1) 'UserPromptSubmit hook missing or duplicated'
         Assert ((Count-Text (Join-Path $p 'CLAUDE.md') $AmStart) -eq 1) 'CLAUDE.md block duplicated'
         Assert ((Count-Text (Join-Path $p '.git\info\exclude') '.attempts/') -eq 1) 'exclude line duplicated'
         Assert (@(Read-Projects | Where-Object { $_.path -eq $p }).Count -eq 1) 'project listed twice'
@@ -168,6 +169,16 @@ try {
         Assert ((ConvertTo-Base64 (Read-Bytes (Join-Path $p 'CLAUDE.md'))) -ceq (ConvertTo-Base64 $md)) 'CLAUDE.md changed'
         Assert ((Run-Script 'uninstall.ps1' $p) -eq 0) "uninstall failed: $script:output"
         Assert ((Count-Text (Join-Path $p '.git\info\exclude') '.attempts/') -eq 1) 'the existing exclude line was removed'
+    }
+
+    Test-Case 'installing again replaces an old rule block' {
+        $p = New-Folder 'old-rule' -Git
+        $md = Join-Path $p 'CLAUDE.md'
+        Write-File $md "# Mine`r`n`r`n$AmStart`r`nan older rule`r`n$AmEnd`r`n- after`r`n"
+        Assert ((Run-Script 'install.ps1' $p) -eq 0) "install failed: $script:output"
+        $text = [System.IO.File]::ReadAllText($md)
+        Assert ($text.Contains($AmRule[0]) -and -not $text.Contains('an older rule')) 'the old rule is still there'
+        Assert ((Count-Text $md $AmStart) -eq 1 -and $text.StartsWith('# Mine') -and $text.EndsWith("- after`r`n")) 'other text changed'
     }
 
     Test-Case 'a folder without git installs with a warning' {

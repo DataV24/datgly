@@ -20,6 +20,9 @@ public sealed partial class AttemptHook
 {
     public const string FailureTool = "hook-failure";
     public const string StopTool = "hook-stop";
+    public const string PromptTool = "hook-prompt";
+    public const string PromptHeader = "AttemptMemory found previous attempts for this task:";
+    public const int MaxPromptLogged = 120;
     public const string ContextHeader = "AttemptMemory found previous attempts for this error:";
     public const string Hidden = "[hidden]";
     public const int MaxCommand = 120;
@@ -107,6 +110,7 @@ public sealed partial class AttemptHook
             {
                 "PostToolUseFailure" => OnFailure(input),
                 "Stop" => OnStop(input),
+                "UserPromptSubmit" => OnPrompt(input),
                 var other => Ignore($"attempts hook: event '{other}' is not handled; ignored."),
             };
         }
@@ -144,15 +148,29 @@ public sealed partial class AttemptHook
         if (found == AttemptSearch.NoResults)
             return null;
 
-        return new JsonObject
-        {
-            ["hookSpecificOutput"] = new JsonObject
-            {
-                ["hookEventName"] = "PostToolUseFailure",
-                ["additionalContext"] = ContextHeader + "\n" + found,
-            },
-        }.ToJsonString();
+        return Context("PostToolUseFailure", ContextHeader, found);
     }
+
+    /// <summary>Searches with the prompt as the task. Adds nothing to the context unless something is found.</summary>
+    private string? OnPrompt(JsonObject input)
+    {
+        var prompt = Text(input, "prompt");
+        if (string.IsNullOrWhiteSpace(prompt))
+            return null;
+
+        var found = AttemptSearch.FindMixed(_store.LoadForSearch(), prompt, null, ProjectEnvironment.Read(_store.ProjectRoot));
+        _usage.Record(PromptTool, Clean(prompt, MaxPromptLogged), found, ok: true);
+        return found == AttemptSearch.NoResults ? null : Context("UserPromptSubmit", PromptHeader, found);
+    }
+
+    private static string Context(string eventName, string header, string found) => new JsonObject
+    {
+        ["hookSpecificOutput"] = new JsonObject
+        {
+            ["hookEventName"] = eventName,
+            ["additionalContext"] = header + "\n" + found,
+        },
+    }.ToJsonString();
 
     private string? OnStop(JsonObject input)
     {
@@ -191,12 +209,13 @@ public sealed partial class AttemptHook
         return new JsonObject { ["decision"] = "block", ["reason"] = reason }.ToJsonString();
     }
 
-    /// <summary>Error signatures that one of my records still covers at the current versions.</summary>
+    /// <summary>Error signatures that have a WORKED record of mine at the current versions.</summary>
     private HashSet<string> KnownSignatures()
     {
         var environment = ProjectEnvironment.Read(_store.ProjectRoot);
         return AttemptSearch.Current(_store.LoadAll())
-            .Where(r => ConditionChecker.Evaluate(r.Conditions, environment).Status != ConditionStatus.Changed)
+            .Where(r => r.Outcome == AttemptOutcome.Worked
+                && ConditionChecker.Evaluate(r.Conditions, environment).Status != ConditionStatus.Changed)
             .Select(r => r.ErrorSignature)
             .OfType<string>()
             .ToHashSet(StringComparer.Ordinal);

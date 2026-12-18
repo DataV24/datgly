@@ -15,7 +15,7 @@ Ejemplo de respuesta de `find_attempts`:
 
 `VALID` significa que las versiones son las mismas que cuando falló: no lo repitas. `CHANGED (Paquete 9.0.4->10.0.1)` significa que algo cambió y se puede reintentar. `VALID (no version check)` significa que el registro no tiene condiciones, así que no hay versiones que comparar. La primera línea propia `WORKED` que siga siendo válida termina en `Apply the WORKED fix directly; do not reproduce the failure first.`
 
-`log_attempt` rechaza lo que ya se sabe (mismo error o mismo intento, mismo resultado y mismas condiciones) con `already known as <id>; no need to log it`.
+`log_attempt` rechaza lo que ya se sabe (a la vez el mismo error, el mismo intento, el mismo resultado y las mismas condiciones) con `already known as <id>; no need to log it`.
 
 El agente solo nombra los paquetes que afectan el resultado. Las versiones, el commit, el autor y la firma del error los pone el servidor. Los textos tienen límite de largo, los registros con secretos se rechazan y la carpeta del usuario se cambia por `~`.
 
@@ -62,7 +62,7 @@ Después abre una sesión nueva de Claude Code en ese proyecto. El script:
 
 - usa la versión publicada más reciente de `%USERPROFILE%\.attemptmemory\server\` (si no hay ninguna, corre `publish.ps1`);
 - registra el MCP `attempts` con alcance local y `--project <tu proyecto>`;
-- agrega los dos hooks a `.claude/settings.local.json` sin borrar lo que ya tenga;
+- agrega los tres hooks a `.claude/settings.local.json` sin borrar lo que ya tenga;
 - agrega `.attempts/` y `.claude/settings.local.json` a `.git/info/exclude`, sin tocar tu `.gitignore`;
 - agrega la regla de uso al final de `CLAUDE.md`, entre `<!-- attemptmemory:start -->` y `<!-- attemptmemory:end -->`;
 - anota el proyecto en `%USERPROFILE%\.attemptmemory\projects.json`, para que `publish.ps1` lo actualice.
@@ -105,7 +105,7 @@ AttemptMemory.Server.exe --project C:\ruta\a\tu\proyecto --stats
 ```
 
 - `--list` muestra todos los registros, del más reciente al más antiguo, con el formato de `find_attempts` y su estado contra las versiones actuales, y al final el total.
-- `--stats` muestra los registros por resultado, las llamadas a `find_attempts` y cuántas devolvieron algo, las llamadas a `log_attempt`, los rechazos y el promedio de caracteres por respuesta. Si usas los hooks (ver [Consultas automáticas](#consultas-automáticas)), también muestra las fallas que vio el hook y cuántas tuvieron resultados, y los recordatorios de Stop y cuántos terminaron en un `log_attempt` (uno hecho dentro de los 30 minutos siguientes).
+- `--stats` muestra los registros por resultado, las llamadas a `find_attempts` y cuántas devolvieron algo, las llamadas a `log_attempt`, los rechazos y el promedio de caracteres por respuesta. Si usas los hooks (ver [Consultas automáticas](#consultas-automáticas)), también muestra los prompts que vio el hook y cuántos tuvieron resultados, las fallas que vio y cuántas tuvieron resultados, y los recordatorios de Stop y cuántos terminaron en un `log_attempt` (uno hecho dentro de los 30 minutos siguientes).
 
 Cada llamada a una herramienta agrega una línea a `.attempts/usage.jsonl` con la hora (UTC), la herramienta, la consulta (recortada a 120 caracteres, con la carpeta del usuario como `~`), las líneas devueltas, el largo de la respuesta y si hubo un rechazo. Si escribir ese archivo falla, se avisa por stderr y la herramienta sigue.
 
@@ -120,7 +120,7 @@ Cada llamada a una herramienta agrega una línea a `.attempts/usage.jsonl` con l
    El script deja cada versión en su propia carpeta, `%USERPROFILE%\.attemptmemory\server\<commit corto>-<yyyyMMddHHmmss>\`, fuera de AppData. Después:
 
    - prueba el .exe nuevo como hook (con `{}` por stdin debe salir con 0 y sin nada en stdout); si falla, borra esa carpeta y se detiene sin cambiar nada más;
-   - cambia la ruta del .exe en los dos hooks de `.claude/settings.local.json` de este repo (si el archivo no existe, lo crea) y de cada proyecto instalado con `install.ps1`;
+   - cambia la ruta del .exe en los hooks de `.claude/settings.local.json` de este repo (si el archivo no existe, lo crea) y de cada proyecto instalado con `install.ps1`;
    - vuelve a registrar el servidor MCP `attempts` de cada uno con la ruta nueva y alcance local (`claude mcp remove attempts -s local` y `claude mcp add`, desde la carpeta del proyecto); si no encuentra `claude`, imprime los comandos para que los corras tú desde Git Bash, cmd o PowerShell 7 (Windows PowerShell 5.1 se come el `--`);
    - borra las versiones viejas salvo las 2 más recientes, y salta las que estén en uso o a las que un proyecto todavía apunte;
    - imprime la ruta nueva y `Open a new session to load it.`
@@ -136,10 +136,11 @@ Ya no hace falta cerrar Claude Code: cada versión va a una carpeta nueva, así 
 
 ## Consultas automáticas
 
-Una regla en `CLAUDE.md` depende de que el agente se acuerde. Con dos hooks de Claude Code, la consulta y el recordatorio pasan solos. Los dos llaman al mismo .exe con `--hook`: lee el evento por stdin, no levanta MCP, responde en menos de 2 segundos y siempre sale con código 0. Si algo falla, avisa por stderr y no escribe nada en stdout, así que un error del hook nunca frena a Claude Code. Los hooks nunca registran intentos: `log_attempt` lo sigue llamando el agente, porque solo él sabe la causa.
+Una regla en `CLAUDE.md` depende de que el agente se acuerde. Con tres hooks de Claude Code, la consulta y el recordatorio pasan solos. Los tres llaman al mismo .exe con `--hook`: lee el evento por stdin, no levanta MCP, responde en menos de 2 segundos y siempre sale con código 0. Si algo falla, avisa por stderr y no escribe nada en stdout, así que un error del hook nunca frena a Claude Code. Los hooks nunca registran intentos: `log_attempt` lo sigue llamando el agente, porque solo él sabe la causa.
 
+- **UserPromptSubmit**: al enviar un prompt, busca con su texto igual que `find_attempts` con `task`. Si encuentra algo, lo agrega como contexto bajo `AttemptMemory found previous attempts for this task:`; si no, no imprime nada, así que no se gasta un turno en consultar cuando no hay nada. La búsqueda compara palabras: un registro en inglés no coincide con un prompt en español salvo por nombres o palabras parecidas.
 - **PostToolUseFailure** (solo `Bash` y `PowerShell`): cuando un comando falla, toma las líneas del error que nombran el problema (las que dicen error, exception, failed..., sin `Exit code N`), calcula la firma y busca igual que `find_attempts`. Si encuentra algo, se lo pasa a Claude como contexto, con la línea `AttemptMemory found previous attempts for this error:` y las líneas de `find_attempts`. Si no hay nada, no imprime nada y no gasta tokens. Además guarda la falla en `.attempts/session-failures.jsonl` (sesión, hora, firma, primera línea del error y el comando recortado a 120 caracteres, o `[hidden]` si parece un secreto) y borra las entradas de más de 7 días.
-- **Stop**: si en la sesión la misma firma apareció 2 o más veces y no hubo un `log_attempt` después de la última repetición (`log_attempt` anota su hora en `.attempts/last-log`), le pide a Claude que no se detenga todavía y que registre el intento si le costó 2 o más intentos. No lo pide si un registro propio que sigue siendo válido ya tiene esa firma. Lo pide una sola vez por firma y sesión (queda anotado en `.attempts/session-reminders.jsonl`), y nunca cuando Claude ya sigue por un hook de Stop (`stop_hook_active`).
+- **Stop**: si en la sesión la misma firma apareció 2 o más veces y no hubo un `log_attempt` después de la última repetición (`log_attempt` anota su hora en `.attempts/last-log`), le pide a Claude que no se detenga todavía y que registre el intento si le costó 2 o más intentos. No lo pide si un registro propio `WORKED` que sigue siendo válido ya tiene esa firma; si solo hay fallos, sigue pidiendo el arreglo. Lo pide una sola vez por firma y sesión (queda anotado en `.attempts/session-reminders.jsonl`), y nunca cuando Claude ya sigue por un hook de Stop (`stop_hook_active`).
 
 ### Configurarlos
 
@@ -148,6 +149,11 @@ Van en `.claude/settings.local.json` del proyecto, no en `settings.json`, porque
 ```json
 {
   "hooks": {
+    "UserPromptSubmit": [
+      { "hooks": [{ "type": "command",
+                    "command": "C:\\Users\\<tú>\\AppData\\Local\\AttemptMemory\\server\\AttemptMemory.Server.exe",
+                    "args": ["--hook", "--project", "C:\\ruta\\a\\tu\\proyecto"], "timeout": 5 }] }
+    ],
     "PostToolUseFailure": [
       { "matcher": "Bash|PowerShell",
         "hooks": [{ "type": "command",
@@ -167,7 +173,7 @@ Abre una sesión nueva de Claude Code para que los cargue, y revisa con `/hooks`
 
 ### Quitarlos
 
-Borra las entradas `PostToolUseFailure` y `Stop` de `.claude/settings.local.json` (o el archivo entero si no tiene nada más) y abre una sesión nueva. Para apagarlos solo un rato sin borrarlos, agrega `"disableAllHooks": true` a ese mismo archivo. Los archivos `.attempts/session-failures.jsonl`, `.attempts/session-reminders.jsonl` y `.attempts/last-log` se pueden borrar cuando quieras.
+Borra las entradas `UserPromptSubmit`, `PostToolUseFailure` y `Stop` de `.claude/settings.local.json` (o el archivo entero si no tiene nada más) y abre una sesión nueva. Para apagarlos solo un rato sin borrarlos, agrega `"disableAllHooks": true` a ese mismo archivo. Los archivos `.attempts/session-failures.jsonl`, `.attempts/session-reminders.jsonl` y `.attempts/last-log` se pueden borrar cuando quieras.
 
 ## Compartir con otra persona
 
@@ -237,8 +243,9 @@ Add-Content .git/info/exclude ".attempts/"
 Las herramientas no aparecen en la lista inicial del agente: hay que cargarlas buscándolas por nombre. Agrega esta regla al archivo de instrucciones del agente (por ejemplo `CLAUDE.md` o `AGENTS.md`) del proyecto donde lo uses:
 
 ```
-Before a non-trivial change, and whenever an error appears, call
-mcp__attempts__find_attempts. If something took 2 or more tries, call
+Lines from AttemptMemory about earlier attempts may appear in your context:
+use them. Call mcp__attempts__find_attempts only to search for something
+specific. If something took 2 or more tries, call
 mcp__attempts__log_attempt when done. If they are not in your tool
 list, load them with tool search by name.
 ```

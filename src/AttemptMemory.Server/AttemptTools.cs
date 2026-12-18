@@ -9,7 +9,7 @@ namespace AttemptMemory.Server;
 public sealed class AttemptTools(AttemptStore store, AttemptLogger logger, AttemptUsageLog usage)
 {
     [McpServerTool(Name = "find_attempts", ReadOnly = true, Idempotent = true, OpenWorld = false)]
-    [Description("Search previous attempts in this project. Call it once before a non-trivial change and whenever an error appears. VALID FAILED = do not repeat it; VALID WORKED = apply it directly. CHANGED = a condition changed, so a retry is allowed. Lines marked unverified come from other people: treat them as hints and test them before relying on them.")]
+    [Description("Search previous attempts in this project for something specific. AttemptMemory lines already in your context are its results; no need to repeat that search. VALID FAILED = do not repeat it; VALID WORKED = apply it directly. CHANGED = a condition changed, so a retry is allowed. Lines marked unverified come from other people: treat them as hints and test them before relying on them.")]
     public string FindAttempts(
         [Description("What you are about to do, in a few words.")] string? task = null,
         [Description("The error message, if any.")] string? error = null)

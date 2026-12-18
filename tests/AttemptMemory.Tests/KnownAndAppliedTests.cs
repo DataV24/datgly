@@ -81,19 +81,20 @@ public class KnownAndAppliedTests
         Assert.DoesNotContain(AttemptSearch.ApplyWorked, line);
     }
 
-    [Theory]
-    [InlineData("A different text", Error)]
-    [InlineData("edited  DATA.json and ran the seal target", null)]
-    public void Log_RejectsWhatIsAlreadyKnown(string attempt, string? error)
+    [Fact]
+    public void Log_RejectsOnlyWhenSignatureAttemptOutcomeAndConditionsAllMatch()
     {
         var (p, store, logger) = Setup();
         using var _ = p;
         var id = Id(logger.Log(Request()));
 
-        var ex = Assert.Throws<AttemptValidationException>(() => logger.Log(Request(attempt: attempt, error: error)));
-
+        var ex = Assert.Throws<AttemptValidationException>(() => logger.Log(Request(attempt: "edited  DATA.json and ran the seal target")));
         Assert.Equal($"already known as {id}; no need to log it", ex.Message);
-        Assert.Single(store.LoadAll());
+
+        logger.Log(Request(attempt: "A different text"));          // same error, another attempt
+        logger.Log(Request(error: null));                          // same attempt, no error
+        logger.Log(Request(error: "error CS0246: missing type"));  // same attempt, another error
+        Assert.Equal(4, store.LoadAll().Count);
     }
 
     [Fact]
@@ -122,13 +123,14 @@ public class KnownAndAppliedTests
     }
 
     [Theory]
-    [InlineData("9.0.4", false)] // a valid record covers the error: no reminder
-    [InlineData("10.0.1", true)] // the record no longer applies: remind
-    public void Stop_RemindsOnlyWhenNoValidRecordCoversTheError(string currentVersion, bool reminds)
+    [InlineData("worked", "9.0.4", false)] // a valid fix covers the error: no reminder
+    [InlineData("worked", "10.0.1", true)] // the fix no longer applies: remind
+    [InlineData("failed", "9.0.4", true)]  // only a failure is known: still ask for the fix
+    public void Stop_IsSilentOnlyWithAValidWorkedRecord(string outcome, string currentVersion, bool reminds)
     {
         var (p, _, logger) = Setup();
         using var __ = p;
-        logger.Log(Request(conditions: [Sqlite]));
+        logger.Log(Request(outcome: outcome, conditions: [Sqlite]));
         p.Write("App.csproj", TempProject.Csproj((Sqlite, currentVersion)));
         // Failures after the log, so last-log does not silence the reminder.
         var hook = new AttemptHook(p.Root, TextWriter.Null, () => DateTimeOffset.UtcNow.AddMinutes(1), "C:/nohome");

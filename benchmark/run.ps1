@@ -73,6 +73,7 @@ function Get-SettingsJson([string]$mode, [string]$project) {
     if ($mode -ne 'sin') {
         $hook = [ordered]@{ type = 'command'; command = $server; args = @('--hook', '--project', $project); timeout = 5 }
         $settings.hooks = [ordered]@{
+            UserPromptSubmit   = @([ordered]@{ hooks = @($hook) })
             PostToolUseFailure = @([ordered]@{ matcher = 'Bash|PowerShell'; hooks = @($hook) })
             Stop               = @([ordered]@{ hooks = @($hook) })
         }
@@ -103,14 +104,17 @@ function Get-ClaudeArguments([string]$mode, [string]$config) {
 }
 
 function Read-Stream([string[]]$lines, [string]$trap) {
-    $data = @{ Trap = 0; Find = 0; Log = 0; Hints = 0; Result = $null; Init = $null; Denied = 0 }
+    $data = @{ Trap = 0; Find = 0; Log = 0; Hints = 0; PromptHints = 0; Result = $null; Init = $null; Denied = 0 }
     $commands = @{}
     foreach ($line in $lines) {
         if (-not $line.StartsWith('{')) { continue }
         $message = $line | ConvertFrom-Json
         if ($message.type -eq 'system') {
             if ($message.subtype -eq 'init') { $data.Init = $message }
-            if ($message.subtype -eq 'hook_response' -and $line.Contains('AttemptMemory found previous attempts')) { $data.Hints++ }
+            if ($message.subtype -eq 'hook_response' -and $line.Contains('AttemptMemory found previous attempts')) {
+                $data.Hints++
+                if ($message.hook_event -eq 'UserPromptSubmit') { $data.PromptHints++ }
+            }
             continue
         }
         if ($message.type -eq 'result') { $data.Result = $message; continue }
@@ -159,16 +163,20 @@ function Format-Summary($rows) {
     }
     $md += '## Por tarea (promedios)', ''
     $md += $header
-    foreach ($group in $rows | Group-Object task, mode) { $md += & $line $group.Group[0].task @($group.Group) }
+    foreach ($group in $rows | Group-Object task, mode) {
+        $label = if ("$($group.Group[0].task)" -eq '2') { '2 (control)' } else { $group.Group[0].task }
+        $md += & $line $label @($group.Group)
+    }
+    $md += '', 'La tarea 2 es el control: no hay nada que ahorrar, asi que mide lo que cuesta tener la memoria.'
     $md += '', '## Todas las tareas (promedios)', ''
     $md += $header
     foreach ($group in $rows | Group-Object mode) { $md += & $line 'todas' @($group.Group) }
     $md += '', '## Cada corrida', '',
-        '| Tarea | Corrida | Paso | Entrada (nueva / cache escrita / cache leida) | Salida | USD | Turnos | Trampa | find / log / avisos del hook | Fin |',
+        '| Tarea | Corrida | Paso | Entrada (nueva / cache escrita / cache leida) | Salida | USD | Turnos | Trampa | find / log / avisos del hook (de ellos, al prompt) | Fin |',
         '|---|---|---|---|---|---|---|---|---|---|'
     foreach ($r in $rows) {
         $md += '| {0} | {1} | {2} | {3:N0} ({4:N0} / {5:N0} / {6:N0}) | {7:N0} | {8:N3} | {9} | {10} | {11} / {12} / {13} | {14} |' -f $r.task, $r.run, $r.passed,
-            $r.input_tokens, $r.input_new, $r.cache_write, $r.cache_read, $r.output_tokens, $r.cost_usd, $r.turns, $r.trap_hits, $r.find_calls, $r.log_calls, $r.hook_hints, $r.result
+            $r.input_tokens, $r.input_new, $r.cache_write, $r.cache_read, $r.output_tokens, $r.cost_usd, $r.turns, $r.trap_hits, $r.find_calls, $r.log_calls, "$($r.hook_hints) ($($r.prompt_hints))", $r.result
     }
     $sum = { param($name) ($rows | Measure-Object $name -Sum).Sum }
     $md += '', '## Total', '',
@@ -261,7 +269,7 @@ foreach ($n in $Task) {
             input_new = (& $total inputTokens); cache_write = (& $total cacheCreationInputTokens); cache_read = (& $total cacheReadInputTokens)
             cost_usd = [math]::Round([double]$result.total_cost_usd, 4); turns = $result.num_turns
             seconds = [math]::Round($clock.Elapsed.TotalSeconds, 1); trap_hits = $data.Trap
-            find_calls = $data.Find; log_calls = $data.Log; hook_hints = $data.Hints; records = $records
+            find_calls = $data.Find; log_calls = $data.Log; hook_hints = $data.Hints; prompt_hints = $data.PromptHints; records = $records
             result = $result.subtype; model = $data.Init.model; note = ($notes -join '; ')
         }
         $rows += $row

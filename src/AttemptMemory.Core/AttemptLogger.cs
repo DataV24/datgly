@@ -67,9 +67,10 @@ public sealed class AttemptLogger(AttemptStore store, Func<string, SourceInfo> r
         var attempt = TextNormalizer.Normalize(record.Attempt);
         var known = AttemptSearch.Current(store.LoadAll())
             .Where(r => !string.Equals(r.Id, record.Replaces, StringComparison.OrdinalIgnoreCase))
-            .Where(r => r.Outcome == record.Outcome && SameConditions(r.Conditions, record.Conditions))
-            .Where(r => (record.ErrorSignature is not null && r.ErrorSignature == record.ErrorSignature)
-                || TextNormalizer.Normalize(r.Attempt) == attempt)
+            .Where(r => r.Outcome == record.Outcome
+                && r.ErrorSignature == record.ErrorSignature
+                && TextNormalizer.Normalize(r.Attempt) == attempt
+                && SameConditions(r.Conditions, record.Conditions))
             .MaxBy(r => r.CreatedAt);
         if (known is not null)
             throw new AttemptValidationException($"already known as {known.ShortId}; no need to log it");

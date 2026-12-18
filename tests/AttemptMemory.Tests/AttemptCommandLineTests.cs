@@ -106,7 +106,7 @@ public class AttemptCommandLineTests
             "log_attempt calls: 2",
             "rejections: 2",
             "average responseChars: 23.8",
-            "hook failures seen: 2 (with results: 1)",
+            "hook prompts seen: 0 (with results: 0)\nhook failures seen: 2 (with results: 1)",
             "stop reminders: 2 (followed by log_attempt: 1)",
             "remote records: none",
             "last fetch: never");
@@ -123,7 +123,7 @@ public class AttemptCommandLineTests
             "log_attempt calls: 0",
             "rejections: 0",
             "average responseChars: 0.0",
-            "hook failures seen: 0 (with results: 0)",
+            "hook prompts seen: 0 (with results: 0)\nhook failures seen: 0 (with results: 0)",
             "stop reminders: 0 (followed by log_attempt: 0)",
             "remote records: none",
             "last fetch: never"), Run(p.Root, "--stats").ReplaceLineEndings("\n"));

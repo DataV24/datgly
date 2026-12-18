@@ -78,7 +78,7 @@ $current = Read-Bytes $settingsPath
 # Leave the file alone, whatever its format, if the hooks are already as wanted.
 if ($null -eq $current -or (ConvertTo-PrettyJson (Read-Settings $settingsPath)) -cne (ConvertTo-PrettyJson $settings)) {
     Set-TrackedFile $entry.settings $settingsPath $new
-    Write-Host "Added the PostToolUseFailure and Stop hooks to $settingsPath"
+    Write-Host "Added the UserPromptSubmit, PostToolUseFailure and Stop hooks to $settingsPath"
 }
 else { Write-Host "Hooks already in $settingsPath" }
 
@@ -98,9 +98,9 @@ if ($git) {
 # 7. The rule in CLAUDE.md.
 $bytes = Read-Bytes $claudePath
 $new = Get-TextWithRule $bytes
-if ($null -eq $bytes -or $new.Length -ne $bytes.Length) {
+if ($null -eq $bytes -or (ConvertTo-Base64 $new) -cne (ConvertTo-Base64 $bytes)) {
     Set-TrackedFile $entry.claudeMd $claudePath $new
-    Write-Host "Added the usage rule to $claudePath"
+    Write-Host "Wrote the usage rule in $claudePath"
 }
 else { Write-Host "The usage rule is already in $claudePath" }
 Save-Projects $entries
