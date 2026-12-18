@@ -148,16 +148,21 @@ function Test-Solution([string]$project, [string]$verify, [int]$n) {
 }
 
 function Format-Summary($rows) {
-    $md = @("# Benchmark $stamp", '', "Modelo: $Model. Tope por corrida: $MaxBudgetUsd USD y $MaxTurns turnos. Costo estimado por Claude Code.", '',
-        '## Promedios por modo', '',
-        '| Tarea | Modo | Corridas | Pasaron | Tokens entrada | Tokens salida | Costo USD | Turnos | Segundos | Caidas en la trampa |',
-        '|---|---|---|---|---|---|---|---|---|---|')
-    foreach ($group in $rows | Group-Object task, mode) {
-        $g = $group.Group
+    $md = @("# Benchmark $stamp", '', "Modelo: $Model. Tope por corrida: $MaxBudgetUsd USD y $MaxTurns turnos. Costo estimado por Claude Code.", '')
+    $header = '| Tarea | Modo | **USD por corrida** | USD suma | Corridas | Pasaron | Tokens entrada | Tokens salida | Turnos | Segundos | Caidas en la trampa |',
+        '|---|---|---|---|---|---|---|---|---|---|---|'
+    $line = { param($label, $g)
         $avg = { param($name) ($g | Measure-Object $name -Average).Average }
-        $md += '| {0} | {1} | {2} | {3}/{2} | {4:N0} | {5:N0} | {6:N3} | {7:N1} | {8:N0} | {9:N1} |' -f $g[0].task, $g[0].mode, $g.Count,
-            @($g | Where-Object { $_.passed }).Count, (& $avg input_tokens), (& $avg output_tokens), (& $avg cost_usd), (& $avg turns), (& $avg seconds), (& $avg trap_hits)
+        '| {0} | {1} | **{2:N3}** | {3:N3} | {4} | {5}/{4} | {6:N0} | {7:N0} | {8:N1} | {9:N0} | {10:N1} |' -f $label, $g[0].mode, (& $avg cost_usd),
+            ($g | Measure-Object cost_usd -Sum).Sum, $g.Count, @($g | Where-Object { $_.passed }).Count,
+            (& $avg input_tokens), (& $avg output_tokens), (& $avg turns), (& $avg seconds), (& $avg trap_hits)
     }
+    $md += '## Por tarea (promedios)', ''
+    $md += $header
+    foreach ($group in $rows | Group-Object task, mode) { $md += & $line $group.Group[0].task @($group.Group) }
+    $md += '', '## Todas las tareas (promedios)', ''
+    $md += $header
+    foreach ($group in $rows | Group-Object mode) { $md += & $line 'todas' @($group.Group) }
     $md += '', '## Cada corrida', '',
         '| Tarea | Corrida | Paso | Entrada (nueva / cache escrita / cache leida) | Salida | USD | Turnos | Trampa | find / log / avisos del hook | Fin |',
         '|---|---|---|---|---|---|---|---|---|---|'
@@ -245,7 +250,7 @@ foreach ($n in $Task) {
         }
         $plugins = @($data.Init.plugins | Where-Object { $_.path -ne 'builtin' })
         if ($plugins.Count -gt 0) { $notes += "plugins cargados: $(($plugins | ForEach-Object { $_.name }) -join ', ')" }
-        if ($mode -eq 'semilla' -and $records -eq 0) { $notes += 'la semilla no registro nada: se saltaron las corridas con y sin memoria' }
+        if ($mode -eq 'semilla' -and $records -eq 0) { $notes += 'la semilla no registro nada: las corridas "con" no tienen memoria que usar' }
         if ($data.Denied) { $notes += "$($data.Denied) llamadas sin permiso" }
         if ($check.Tampered) { $notes += "cambio archivos protegidos (restaurados antes de la prueba): $($check.Tampered)" }
 
@@ -264,10 +269,6 @@ foreach ($n in $Task) {
         $rows | Export-Csv $csvPath -NoTypeInformation -Encoding UTF8
         Write-Text $mdPath (Format-Summary $rows)
         Write-Host ("  paso={0} entrada={1} salida={2} usd={3} turnos={4} trampa={5} {6}" -f $row.passed, $row.input_tokens, $row.output_tokens, $row.cost_usd, $row.turns, $row.trap_hits, $row.note)
-        if ($mode -eq 'semilla' -and $records -eq 0) {
-            Write-Host "  la semilla no registro nada: salto las demas corridas de la tarea $n" -ForegroundColor Yellow
-            break
-        }
     }
 }
 
