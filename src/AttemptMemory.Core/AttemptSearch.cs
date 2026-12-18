@@ -11,7 +11,7 @@ public sealed class AttemptSearch(AttemptStore store)
     public const int FileBonus = 2;
     public const string NoResults = "0 attempts.";
     public const string ApplyWorked = "Apply the WORKED fix directly; do not reproduce the failure first.";
-    public const string TryWorked = "Try the WORKED fix first.";
+    public const string TryWorked = "Try the WORKED fix first; do not reproduce the failure.";
 
     /// <summary>My records that no other record of mine replaces.</summary>
     public static List<AttemptRecord> Current(IReadOnlyCollection<AttemptRecord> mine)

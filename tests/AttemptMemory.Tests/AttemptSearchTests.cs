@@ -128,6 +128,6 @@ public class AttemptSearchTests
     public void Line_HasExpectedShape()
     {
         var result = AttemptSearch.Find(SqliteData(), "product list query index", null, Env904);
-        Assert.Matches(@"^\[[0-9a-f]{8}\] WORKED x1 \| VALID \| Add index on Products.CategoryId \| cause: .+ \| goal: Speed up product list query \| Try the WORKED fix first\.$", result);
+        Assert.Matches(@"^\[[0-9a-f]{8}\] WORKED x1 \| VALID \| Add index on Products.CategoryId \| cause: .+ \| goal: Speed up product list query \| Try the WORKED fix first; do not reproduce the failure\.$", result);
     }
 }

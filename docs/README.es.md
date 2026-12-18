@@ -19,7 +19,7 @@ Ejemplo de respuesta de `find_attempts`:
 
 `VALID` significa que las versiones son las mismas que cuando se registró: las condiciones coinciden, no que el diagnóstico sea correcto. No lo repitas a ciegas; reintenta solo si tienes una razón. `CHANGED (Paquete 9.0.4->10.0.1)` significa que algo cambió y se puede reintentar. `VALID (no version check)` significa que el registro no tiene condiciones, así que no hay versiones que comparar.
 
-`1 report` aparece en una línea FAILED o PARTIAL que tiene un solo registro; `x3` significa que tres registros coinciden. La primera línea propia `WORKED` que siga siendo válida termina en `Try the WORKED fix first.`, o en `Apply the WORKED fix directly; do not reproduce the failure first.` si la respaldan 2 o más registros o fue confirmada.
+`1 report` aparece en una línea FAILED o PARTIAL que tiene un solo registro; `x3` significa que tres registros coinciden. La primera línea propia `WORKED` que siga siendo válida termina en `Try the WORKED fix first; do not reproduce the failure.`, o en `Apply the WORKED fix directly; do not reproduce the failure first.` si la respaldan 2 o más registros o fue confirmada.
 
 Si un archivo de `files` ya no existe, la línea agrega `file gone: Nombre.cs`; si cambió más de la mitad de sus líneas desde el commit del registro, según git, agrega `file changed: Nombre.cs`. Es solo una nota: no cambia `VALID` ni `CHANGED`. Sin git o sin commit no agrega nada. La búsqueda también suma puntos a un registro cuando el prompt, la tarea o el error nombran uno de sus archivos o clases, sin ruta ni extensión: `MigrationService.cs` y `MigrationService` cuentan igual.
 

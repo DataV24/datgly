@@ -34,7 +34,7 @@ When a record is shown, its versions are compared with your project's current on
 - `CHANGED (Package 9.0.4->10.0.1)`: something changed since, so it can be retried.
 - `VALID (no version check)`: the record names no packages.
 - `1 report`: a FAILED or PARTIAL line backed by a single record. `x3` means three records agree.
-- A WORKED line ends with `Try the WORKED fix first.`, or with `Apply the WORKED fix directly; do not reproduce the failure first.` when 2 or more records back it or it was confirmed.
+- A WORKED line ends with `Try the WORKED fix first; do not reproduce the failure.`, or with `Apply the WORKED fix directly; do not reproduce the failure first.` when 2 or more records back it or it was confirmed.
 - `file gone: Name.cs` or `file changed: Name.cs`: a file the record names was deleted, or more than half of its lines changed since the record's commit, according to git. Only a note: it does not change `VALID` or `CHANGED`. Without git or a commit there is no note.
 
 A search also gives points to a record when the prompt, task or error names one of the record's files or classes, without path or extension: `MigrationService.cs` and `MigrationService` count the same.
