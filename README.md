@@ -1,256 +1,125 @@
-# AttemptMemory
+# Nexia
 
-AttemptMemory es un servidor MCP local (stdio) que guarda los intentos de solución de un proyecto: qué se intentó, si falló o funcionó, por qué y con qué versiones de paquetes. Antes de cambiar algo, el agente consulta la memoria; si un fallo anterior sigue aplicando, lo sabe sin repetirlo. Si las versiones cambiaron desde entonces, puede volver a intentarlo.
+Nexia is a memory of attempts for AI coding agents. It records what an agent tried on a project, whether it failed or worked, why, and with which package versions, so the next agent does not repeat a fix that is known to fail.
 
-Tiene dos herramientas:
+> Versión en español: [docs/README.es.md](docs/README.es.md).
 
-- `find_attempts(task, error)`: devuelve como máximo 3 líneas, o `0 attempts.` si no hay nada.
-- `log_attempt(goal, attempt, outcome, cause, conditions, files, error, confirms, replaces)`: guarda un registro y responde `logged a1b2c3d4`.
+## The problem and the idea
 
-Ejemplo de respuesta de `find_attempts`:
+When people work with AI agents on the same project, each agent starts blind. It tries the obvious fix, hits the same wall someone else already hit, and spends tokens and time finding the way around it.
+
+Nexia keeps a small, local record of those attempts. Agents get the relevant ones in their context before they change something, and add a record when something took more than one try. A failure is never treated as permanent: it is stored with the versions it happened under, and when they change, it is worth trying again.
+
+Internally the project is still called **AttemptMemory**: the .NET projects, the executable (`AttemptMemory.Server.exe`) and the MCP server name (`attempts`).
+
+## How it works
+
+**Versioned records.** Each attempt is one JSON file in `.attempts/records/` inside your project. It is never edited or deleted, so git can sync it without conflicts. The agent only writes short texts (goal, attempt, cause) and names the packages that matter. The server fills in the rest: package versions, commit, author and an error signature. Texts are length-limited, records that look like they contain secrets are rejected, and your home folder is replaced with `~`.
+
+When a record is shown, its versions are compared with your project's current ones:
 
 ```
 [3c9e0c2e] FAILED x1 | VALID | Set busy timeout to 5000 ms in the connection string | cause: Migrations open a second connection that ignores the timeout | goal: Fix SQLite database locked during migrations
 ```
 
-`VALID` significa que las versiones son las mismas que cuando falló: no lo repitas. `CHANGED (Paquete 9.0.4->10.0.1)` significa que algo cambió y se puede reintentar. `VALID (no version check)` significa que el registro no tiene condiciones, así que no hay versiones que comparar. La primera línea propia `WORKED` que siga siendo válida termina en `Apply the WORKED fix directly; do not reproduce the failure first.`
+- `VALID`: same versions as when it failed. Do not repeat it.
+- `CHANGED (Package 9.0.4->10.0.1)`: something changed since, so it can be retried.
+- `VALID (no version check)`: the record names no packages.
 
-`log_attempt` rechaza lo que ya se sabe (a la vez el mismo error, el mismo intento, el mismo resultado y las mismas condiciones) con `already known as <id>; no need to log it`.
+Lookups are cheap by design: at most 3 lines, `0 attempts.` when there is nothing, and never a dump of the whole memory.
 
-El agente solo nombra los paquetes que afectan el resultado. Las versiones, el commit, el autor y la firma del error los pone el servidor. Los textos tienen límite de largo, los registros con secretos se rechazan y la carpeta del usuario se cambia por `~`.
+There are exactly two MCP tools:
 
-Cada registro es un archivo JSON propio en `.attempts/records/` dentro del proyecto, y nunca se edita ni se borra.
+- `find_attempts(task, error)` returns up to 3 lines.
+- `log_attempt(goal, attempt, outcome, cause, conditions, files, error, confirms, replaces)` stores a record and replies `logged a1b2c3d4`, or `already known as <id>` when nothing new was learned.
 
-## Requisitos
+Three Claude Code hooks make the memory work without the agent having to remember to ask:
 
-- SDK de .NET 10
-- git (opcional; sin git, el commit queda vacío y el autor es `unknown`)
+- **Search when a prompt is sent** (`UserPromptSubmit`). The prompt text is searched like `find_attempts`. Matching lines are added to the context; if there are none, nothing is printed and no turn is spent.
+- **Warning when a command fails** (`PostToolUseFailure`, Bash and PowerShell only). The lines of the error that name the problem are turned into a signature and searched. If an earlier attempt matches, the agent sees it right away.
+- **Reminder when finishing** (`Stop`). If the same error appeared 2 or more times in a session and nothing was logged after it, the agent is asked once to record what it learned. Only the agent logs, because only the agent knows the cause.
 
-## Compilar y probar
+The hooks call the same executable with `--hook`, answer in under 2 seconds, and always exit 0, so a hook error never blocks Claude Code.
+
+Search compares words, so records should be written in the language of the project's prompts. Error messages are never translated, so signatures do not depend on the language.
+
+## Requirements
+
+- Windows (the install and publish scripts are PowerShell and use Windows paths)
+- [.NET 10 SDK](https://dotnet.microsoft.com/download)
+- [Claude Code](https://claude.com/claude-code)
+- git (optional, but without it records have no commit and the author is `unknown`)
+
+The MCP tools work with any MCP client that runs a local stdio server. The hooks are specific to Claude Code.
+
+## Install
+
+Clone this repository, then from its folder install Nexia into the project where you want it:
 
 ```powershell
-dotnet build
+powershell -ExecutionPolicy Bypass -File scripts/install.ps1 -Project C:\path\to\your\project -Language en
 ```
 
-```powershell
-dotnet test
-```
+`-Language` is the language records are written in, as a code such as `en` or `es` (default `en`). Use the language you write your prompts in. Then open a new Claude Code session in that project.
 
-## Publicar
+The script:
 
-```powershell
-dotnet publish src/AttemptMemory.Server -c Release -o publish
-```
+- publishes the server to `%USERPROFILE%\.attemptmemory\server\` if there is no published version yet;
+- registers the `attempts` MCP server with local scope;
+- adds the three hooks to `.claude/settings.local.json`, keeping what is already there;
+- adds `.attempts/` and `.claude/settings.local.json` to `.git/info/exclude`, without touching your `.gitignore`;
+- appends a short usage rule to `CLAUDE.md`, between `<!-- attemptmemory:start -->` and `<!-- attemptmemory:end -->`.
 
-Eso deja `publish/AttemptMemory.Server.exe`. El servidor recibe la raíz del proyecto con `--project`; si falta, usa la carpeta actual:
+Running it twice changes nothing. To remove it, run `scripts/uninstall.ps1 -Project <folder>`. It undoes the install and keeps `.attempts/`, because those are your records.
 
-```powershell
-publish/AttemptMemory.Server.exe --project C:\ruta\a\tu\proyecto
-```
+To update the server after pulling changes, run `scripts/publish.ps1` and open a new session. Each version goes to its own folder, so sessions that are still open are not affected.
 
-stdout queda reservado para el protocolo MCP; los logs van a stderr.
-
-## Usarlo en otro proyecto
-
-Desde la carpeta de este repo, un comando instala AttemptMemory en cualquier proyecto:
+Useful commands (they print and exit):
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File scripts/install.ps1 -Project C:\ruta\a\tu\proyecto
-```
-
-Después abre una sesión nueva de Claude Code en ese proyecto. El script:
-
-- usa la versión publicada más reciente de `%USERPROFILE%\.attemptmemory\server\` (si no hay ninguna, corre `publish.ps1`);
-- registra el MCP `attempts` con alcance local y `--project <tu proyecto>`;
-- agrega los tres hooks a `.claude/settings.local.json` sin borrar lo que ya tenga;
-- agrega `.attempts/` y `.claude/settings.local.json` a `.git/info/exclude`, sin tocar tu `.gitignore`;
-- guarda el idioma de los registros en `.attempts/config.json`: `-Language es` (por defecto `en`; si no lo pasas al reinstalar, se conserva);
-- agrega la regla de uso, que nombra ese idioma, al final de `CLAUDE.md`, entre `<!-- attemptmemory:start -->` y `<!-- attemptmemory:end -->`;
-- anota el proyecto en `%USERPROFILE%\.attemptmemory\projects.json`, para que `publish.ps1` lo actualice.
-
-Correrlo dos veces no duplica nada. Si `settings.local.json` no es JSON válido, o ya hay otro MCP llamado `attempts`, se detiene sin cambiar nada.
-
-Ten en cuenta:
-
-- Si `settings.local.json` tenía contenido y hay que agregarle los hooks, se reescribe con otro formato (mismo contenido).
-- `CLAUDE.md` sí se ve en git: decide si quieres incluirlo en tus commits.
-- Sin git, los registros quedan sin commit y con autor `unknown`.
-- Claude Code guarda el alcance local por repositorio. Si instalas en una subcarpeta, `attempts` vale para todo el repo y usa los registros de esa subcarpeta (de la última instalada, si hay varias).
-
-### Quitarlo
-
-```powershell
-powershell -ExecutionPolicy Bypass -File scripts/uninstall.ps1 -Project C:\ruta\a\tu\proyecto
-```
-
-Deshace lo que hizo la instalación y **no borra `.attempts/`**: son tus registros. Si no editaste los archivos desde que instalaste, quedan exactamente como estaban; si los editaste, solo quita lo suyo. Para eso, `projects.json` guarda una copia de cómo estaban `settings.local.json`, `CLAUDE.md` y el exclude.
-
-### Probar los scripts
-
-```powershell
-powershell -ExecutionPolicy Bypass -File scripts/test-scripts.ps1
-```
-
-Necesita `claude` y `git`. Usa un perfil y una configuración de Claude temporales, así que no toca los tuyos.
-
-## Ver los registros y el uso
-
-Estas dos opciones imprimen y terminan, sin levantar MCP. Las dos aceptan `--project`:
-
-```powershell
-AttemptMemory.Server.exe --project C:\ruta\a\tu\proyecto --list
+AttemptMemory.Server.exe --project C:\path\to\your\project --list
 ```
 
 ```powershell
-AttemptMemory.Server.exe --project C:\ruta\a\tu\proyecto --stats
+AttemptMemory.Server.exe --project C:\path\to\your\project --stats
 ```
 
-- `--list` muestra todos los registros, del más reciente al más antiguo, con el formato de `find_attempts` y su estado contra las versiones actuales, y al final el total.
-- `--stats` muestra los registros por resultado, las llamadas a `find_attempts` y cuántas devolvieron algo, las llamadas a `log_attempt`, los rechazos y el promedio de caracteres por respuesta. Si usas los hooks (ver [Consultas automáticas](#consultas-automáticas)), también muestra los prompts que vio el hook y cuántos tuvieron resultados, las fallas que vio y cuántas tuvieron resultados, y los recordatorios de Stop y cuántos terminaron en un `log_attempt` (uno hecho dentro de los 30 minutos siguientes).
+To build and test from source: `dotnet build` and `dotnet test`.
 
-Cada llamada a una herramienta agrega una línea a `.attempts/usage.jsonl` con la hora (UTC), la herramienta, la consulta (recortada a 120 caracteres, con la carpeta del usuario como `~`), las líneas devueltas, el largo de la respuesta y si hubo un rechazo. Si escribir ese archivo falla, se avisa por stderr y la herramienta sigue.
+## Results
 
-## Conectar con Claude Code
+The benchmark in [`benchmark/`](benchmark) runs Claude Code headless on three small tasks in a sample .NET project ([`benchmark/traplab`](benchmark/traplab)), with and without Nexia. Each task hides a trap: a first fix that looks right and fails.
 
-1. Publica el servidor:
+Per task: 1 seed run with empty memory that is told to log what it learned, then 4 runs with the seed's records and 4 runs without memory. Model: Claude Sonnet. 27 runs in total, 1.35 USD estimated by Claude Code. Every run passed the task's tests.
 
-   ```powershell
-   powershell -ExecutionPolicy Bypass -File scripts/publish.ps1
-   ```
+Estimated USD per run, average (min-max):
 
-   El script deja cada versión en su propia carpeta, `%USERPROFILE%\.attemptmemory\server\<commit corto>-<yyyyMMddHHmmss>\`, fuera de AppData. Después:
+| Task | With memory | Without memory | Difference | Turns with / without |
+|---|---|---|---|---|
+| 1: change the free-shipping threshold | 0.036 (0.033-0.042) | 0.035 (0.034-0.036) | +1 % | 8.0 / 9.0 |
+| 2: CSV export (control) | 0.063 (0.060-0.066) | 0.057 (0.047-0.065) | +11 % | 14.8 / 18.3 |
+| 3: enable inventory sync | 0.033 (0.024-0.044) | 0.067 (0.059-0.076) | -51 % | 7.3 / 16.5 |
+| All | 0.044 (0.024-0.066) | 0.053 (0.034-0.076) | -17 % | 10.0 / 14.6 |
 
-   - prueba el .exe nuevo como hook (con `{}` por stdin debe salir con 0 y sin nada en stdout); si falla, borra esa carpeta y se detiene sin cambiar nada más;
-   - cambia la ruta del .exe en los hooks de `.claude/settings.local.json` de este repo (si el archivo no existe, lo crea) y de cada proyecto instalado con `install.ps1`;
-   - vuelve a registrar el servidor MCP `attempts` de cada uno con la ruta nueva y alcance local (`claude mcp remove attempts -s local` y `claude mcp add`, desde la carpeta del proyecto); si no encuentra `claude`, imprime los comandos para que los corras tú desde Git Bash, cmd o PowerShell 7 (Windows PowerShell 5.1 se come el `--`);
-   - borra las versiones viejas salvo las 2 más recientes, y salta las que estén en uso o a las que un proyecto todavía apunte;
-   - imprime la ruta nueva y `Open a new session to load it.`
+- **Task 3** is where memory pays off: the most expensive run with memory cost less than the cheapest one without it. Runs without memory fell into the trap in 3 of 4 runs; runs with memory, in none.
+- **Task 1** shows no difference: the trap is cheap to discover, so knowing about it in advance saves nothing.
+- **Task 2 is the control**: it has nothing to learn, and the seed logged nothing. The extra cost with memory is within the range of the runs without it, so it cannot be told apart from noise.
+- The seed runs (0.044, 0.065 and 0.082 USD) are not included in the averages.
 
-   No uses el alcance `project` ni `.mcp.json` para el servidor, porque las rutas son de tu equipo.
+What this does **not** show: the tasks are small and were built on purpose to contain a trap, so the savings in task 3 are close to a best case. It also does not measure how often a failure actually repeats in a real project, which is what decides whether the memory pays for itself there. Four runs per mode is enough to see the noise, not to give precise numbers.
 
-2. Abre una sesión nueva de Claude Code.
-3. Escribe `/mcp` y revisa que `attempts` aparezca conectado con sus dos herramientas. Con `claude mcp get attempts` ves el comando y los argumentos exactos.
+Full results, every run and the earlier rounds: [`benchmark/results/2026-12-18_final.md`](benchmark/results/2026-12-18_final.md) (in Spanish).
 
-### Actualizar el servidor
+## Status
 
-Ya no hace falta cerrar Claude Code: cada versión va a una carpeta nueva, así que el .exe que está usando una sesión abierta no se toca. Corre otra vez `scripts/publish.ps1` y abre una sesión nueva para que cargue el servidor y los hooks nuevos. Las sesiones que ya estaban abiertas siguen usando el servidor MCP anterior hasta que las cierres (los hooks suelen tomar la ruta nueva enseguida, porque Claude Code vigila `settings.local.json`).
+- **Phase 1, local memory for one person:** done.
+- **Phase 2, sharing through git:** done, but only tested with local repositories. `--publish` pushes your records to a separate branch called `attempts` (without checking it out), and `--fetch` reads that branch from the sources you list in `.attempts/sources.json`. Records from other people are shown as hints (`unverified, from Ana`), and their status is always computed against your own versions.
+- **Phase 3, reading records from strangers' forks:** does not exist yet. That needs defenses against fake records and hidden instructions, which are not built.
 
-## Consultas automáticas
+> **Warning:** publishing records makes them visible to everyone who can read the repository. Before pushing, the server lists them, asks for confirmation and checks again for secrets, but review what you publish.
 
-Una regla en `CLAUDE.md` depende de que el agente se acuerde. Con tres hooks de Claude Code, la consulta y el recordatorio pasan solos. Los tres llaman al mismo .exe con `--hook`: lee el evento por stdin, no levanta MCP, responde en menos de 2 segundos y siempre sale con código 0. Si algo falla, avisa por stderr y no escribe nada en stdout, así que un error del hook nunca frena a Claude Code. Los hooks nunca registran intentos: `log_attempt` lo sigue llamando el agente, porque solo él sabe la causa.
+The Spanish README ([docs/README.es.md](docs/README.es.md)) has the full details of every option.
 
-- **UserPromptSubmit**: al enviar un prompt, busca con su texto igual que `find_attempts` con `task`. Si encuentra algo, lo agrega como contexto bajo `AttemptMemory found previous attempts for this task:`; si no, no imprime nada, así que no se gasta un turno en consultar cuando no hay nada. La búsqueda compara palabras: un registro en inglés no coincide con un prompt en español salvo por nombres o palabras parecidas.
-- **PostToolUseFailure** (solo `Bash` y `PowerShell`): cuando un comando falla, toma las líneas del error que nombran el problema (las que dicen error, exception, failed..., sin `Exit code N`), calcula la firma y busca igual que `find_attempts`. Si encuentra algo, se lo pasa a Claude como contexto, con la línea `AttemptMemory found previous attempts for this error:` y las líneas de `find_attempts`. Si no hay nada, no imprime nada y no gasta tokens. Además guarda la falla en `.attempts/session-failures.jsonl` (sesión, hora, firma, primera línea del error y el comando recortado a 120 caracteres, o `[hidden]` si parece un secreto) y borra las entradas de más de 7 días.
-- **Stop**: si en la sesión la misma firma apareció 2 o más veces y no hubo un `log_attempt` después de la última repetición (`log_attempt` anota su hora en `.attempts/last-log`), le pide a Claude que no se detenga todavía y que registre el intento si le costó 2 o más intentos. No lo pide si un registro propio `WORKED` que sigue siendo válido ya tiene esa firma; si solo hay fallos, sigue pidiendo el arreglo. Lo pide una sola vez por firma y sesión (queda anotado en `.attempts/session-reminders.jsonl`), y nunca cuando Claude ya sigue por un hook de Stop (`stop_hook_active`).
+## License
 
-### Configurarlos
-
-Van en `.claude/settings.local.json` del proyecto, no en `settings.json`, porque la ruta del .exe es de tu equipo (ese archivo no se sube a git). `args` hace que Claude Code ejecute el .exe directo, sin shell, así que las rutas de Windows no necesitan comillas especiales:
-
-```json
-{
-  "hooks": {
-    "UserPromptSubmit": [
-      { "hooks": [{ "type": "command",
-                    "command": "C:\\Users\\<tú>\\AppData\\Local\\AttemptMemory\\server\\AttemptMemory.Server.exe",
-                    "args": ["--hook", "--project", "C:\\ruta\\a\\tu\\proyecto"], "timeout": 5 }] }
-    ],
-    "PostToolUseFailure": [
-      { "matcher": "Bash|PowerShell",
-        "hooks": [{ "type": "command",
-                    "command": "C:\\Users\\<tú>\\AppData\\Local\\AttemptMemory\\server\\AttemptMemory.Server.exe",
-                    "args": ["--hook", "--project", "C:\\ruta\\a\\tu\\proyecto"], "timeout": 5 }] }
-    ],
-    "Stop": [
-      { "hooks": [{ "type": "command",
-                    "command": "C:\\Users\\<tú>\\AppData\\Local\\AttemptMemory\\server\\AttemptMemory.Server.exe",
-                    "args": ["--hook", "--project", "C:\\ruta\\a\\tu\\proyecto"], "timeout": 5 }] }
-    ]
-  }
-}
-```
-
-Abre una sesión nueva de Claude Code para que los cargue, y revisa con `/hooks` que aparezcan.
-
-### Quitarlos
-
-Borra las entradas `UserPromptSubmit`, `PostToolUseFailure` y `Stop` de `.claude/settings.local.json` (o el archivo entero si no tiene nada más) y abre una sesión nueva. Para apagarlos solo un rato sin borrarlos, agrega `"disableAllHooks": true` a ese mismo archivo. Los archivos `.attempts/session-failures.jsonl`, `.attempts/session-reminders.jsonl` y `.attempts/last-log` se pueden borrar cuando quieras.
-
-## Compartir con otra persona
-
-Dos personas que trabajan en el mismo repositorio pueden compartir sus registros sin ningún servidor, usando git. Tus registros siguen en `.attempts/records/`. Publicar los sube a una rama aparte llamada `attempts`, y traer baja esa rama de las fuentes que elijas.
-
-> **Advertencia:** publicar deja tus registros a la vista de cualquiera que pueda leer el repositorio. Antes de subirlos, el servidor te muestra la lista, te pide confirmación y vuelve a revisar que no haya secretos, pero revisa tú también lo que publicas.
-
-### Elegir las fuentes
-
-Crea `.attempts/sources.json` con la lista de fuentes. `remote` puede ser el nombre de un remoto de git o una URL. `name` solo acepta letras, números, `-` y `_`.
-
-```json
-[{ "name": "origin", "remote": "origin" }]
-```
-
-Si el archivo no existe, no hay fuentes y todo funciona como antes.
-
-### Publicar
-
-```powershell
-AttemptMemory.Server.exe --project C:\ruta\a\tu\proyecto --publish
-```
-
-- Trae la rama `attempts` del remoto, si existe, y calcula cuáles de tus registros todavía no están en ella.
-- Los muestra con el formato de `--list` y pide confirmación (s/N). Con `--yes` no pregunta.
-- Si algún registro parece tener un secreto, no publica nada y dice cuál.
-- Arma un commit nuevo encima de la rama con comandos internos de git (`hash-object`, `mktree`, `commit-tree`, `update-ref`). Nunca hace checkout: tu rama actual y tu carpeta de trabajo no cambian.
-- Sube la rama. Si otra persona subió justo antes, vuelve a traerla, rearma el commit y reintenta una vez.
-- Solo agrega archivos: nunca borra ni cambia lo que ya está en la rama.
-
-Por defecto usa el remoto `origin`. Para otro, agrega `--remote <nombre o URL>`.
-
-### Traer
-
-```powershell
-AttemptMemory.Server.exe --project C:\ruta\a\tu\proyecto --fetch
-```
-
-- Por cada fuente trae `attempts` a `refs/attempts/<name>` y lee los registros directamente de git, sin checkout.
-- Valida cada registro igual que `log_attempt`: largo de los textos, secretos, resultado válido e Id correcto. También les quita los caracteres de control y los invisibles.
-- Descarta los inválidos y avisa por stderr cuántos fueron.
-- Guarda los válidos en `.attempts/remote/<name>/` y salta los que ya son tuyos. Lo que ya se guardó nunca se edita.
-- Si una fuente falla (sin red o sin rama), avisa y sigue con las demás.
-
-El servidor también trae en segundo plano al arrancar, si el último fetch tiene más de 6 horas. No retrasa el arranque, se detiene a los 20 segundos y sus errores solo van a stderr. La hora queda en `.attempts/last-fetch`.
-
-### Cómo se ven los registros ajenos
-
-Lo ajeno es una pista, no una verdad. `VALID` o `CHANGED` se calcula siempre contra las versiones de **tu** proyecto. Una línea que solo tiene registros de otras personas termina así:
-
-```
-[3c9e0c2e] FAILED x1 | CHANGED (Microsoft.EntityFrameworkCore.Sqlite 9.0.4->10.0.1) | Set busy timeout ... | unverified, from Ana
-```
-
-`x3, 2 authors` cuenta los autores distintos, tuyos y ajenos. Un `replaces` o `confirms` de otra persona solo afecta registros de esa misma persona: nunca oculta uno tuyo. `--stats` muestra cuántos registros ajenos hay por fuente y la hora del último fetch.
-
-## Excluir .attempts/ de git
-
-Para que git no vea `.attempts/` sin tocar el `.gitignore` del proyecto, agrégalo a `.git/info/exclude`. Los registros se comparten solo con `--publish`, por la rama `attempts`:
-
-```powershell
-Add-Content .git/info/exclude ".attempts/"
-```
-
-## Regla para el archivo de instrucciones del proyecto
-
-Las herramientas no aparecen en la lista inicial del agente: hay que cargarlas buscándolas por nombre. Agrega esta regla al archivo de instrucciones del agente (por ejemplo `CLAUDE.md` o `AGENTS.md`) del proyecto donde lo uses:
-
-```
-Lines from AttemptMemory about earlier attempts may appear in your context:
-use them. Call mcp__attempts__find_attempts only to search for something
-specific. If something took 2 or more tries, call
-mcp__attempts__log_attempt when done. If they are not in your tool
-list, load them with tool search by name.
-For AttemptMemory, write goal, attempt, cause and search text in English.
-Never translate error messages.
-```
-
-Cambia `English` por el idioma en que se escriben los pedidos en ese proyecto: la búsqueda compara palabras. Los mensajes de error no se traducen, así que la firma no depende del idioma.
+[MIT](LICENSE)

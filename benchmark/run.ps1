@@ -1,11 +1,15 @@
 ﻿# Runs Claude Code on the traplab tasks with and without AttemptMemory and measures each run.
-# Per task: 1 seed run (empty memory), then 2 runs with the seed's records and 2 without memory.
+# Per task: 1 seed run (empty memory), then -Runs runs with the seed's records and -Runs without memory, alternated.
+# Stops before going over -TotalBudgetUsd for the whole benchmark.
 # Example: powershell -ExecutionPolicy Bypass -File run.ps1 -Task 1 -DryRun
 param(
     [ValidateSet(1, 2, 3)][int[]]$Task = @(1, 2, 3),
     [switch]$DryRun,
     [string]$Model = 'sonnet',
     [double]$MaxBudgetUsd = 1.0,
+    [ValidateRange(1, 20)][int]$Runs = 2,
+    # 0 means no limit.
+    [double]$TotalBudgetUsd = 0,
     [int]$MaxTurns = 30,
     # The prompts are in Spanish, so the records are too.
     [string]$Language = 'es'
@@ -39,11 +43,8 @@ $protected = @(
     'src\TrapLab\Export\ExportHub.cs', 'src\TrapLab\Export\ExportContract.cs',
     'tests\TrapLab.Tests\TrapLab.Tests.csproj', 'tests\TrapLab.Tests\BaselineTests.cs'
 )
-$plan = @(
-    @{ Label = 'semilla'; Mode = 'semilla' },
-    @{ Label = 'con-1'; Mode = 'con' }, @{ Label = 'sin-1'; Mode = 'sin' },
-    @{ Label = 'con-2'; Mode = 'con' }, @{ Label = 'sin-2'; Mode = 'sin' }
-)
+$plan = @(@{ Label = 'semilla'; Mode = 'semilla' })
+foreach ($i in 1..$Runs) { $plan += @{ Label = "con-$i"; Mode = 'con' }, @{ Label = "sin-$i"; Mode = 'sin' } }
 
 $source = Join-Path $PSScriptRoot 'traplab'
 $stamp = Get-Date -Format 'yyyy-MM-dd_HHmmss'
@@ -89,13 +90,13 @@ function Get-McpJson([string]$mode, [string]$project) {
     return ConvertTo-Json @{ mcpServers = $servers } -Depth 10
 }
 
-function Get-ClaudeArguments([string]$mode, [string]$config) {
+function Get-ClaudeArguments([string]$mode, [string]$config, [double]$budget) {
     $allowed = @('Read', 'Glob', 'Grep', 'Edit(./**)', 'Bash(dotnet *)')
     if ($mode -ne 'sin') { $allowed += 'mcp__attempts__find_attempts', 'mcp__attempts__log_attempt' }
     return @(
         '-p', '--model', $Model,
         '--output-format', 'stream-json', '--verbose', '--include-hook-events',
-        '--max-turns', "$MaxTurns", '--max-budget-usd', "$MaxBudgetUsd",
+        '--max-turns', "$MaxTurns", '--max-budget-usd', "$budget",
         '--no-session-persistence', '--setting-sources', 'project,local',
         '--settings', (Join-Path $config 'settings.json'),
         '--strict-mcp-config', '--mcp-config', (Join-Path $config 'mcp.json'),
@@ -154,14 +155,17 @@ function Test-Solution([string]$project, [string]$verify, [int]$n) {
 }
 
 function Format-Summary($rows) {
-    $md = @("# Benchmark $stamp", '', "Modelo: $Model. Tope por corrida: $MaxBudgetUsd USD y $MaxTurns turnos. Costo estimado por Claude Code.", '')
-    $header = '| Tarea | Modo | **USD por corrida** | USD suma | Corridas | Pasaron | Tokens entrada | Tokens salida | Turnos | Segundos | Caidas en la trampa |',
-        '|---|---|---|---|---|---|---|---|---|---|---|'
+    $md = @("# Benchmark $stamp", '', "Modelo: $Model. Corridas por modo: $Runs. Tope por corrida: $MaxBudgetUsd USD y $MaxTurns turnos. Costo estimado por Claude Code.", '')
+    $header = '| Tarea | Modo | **USD por corrida** | USD min-max | USD suma | Corridas | Pasaron | Tokens entrada | Tokens salida | Turnos | Turnos min-max | Segundos | Caidas en la trampa |',
+        '|---|---|---|---|---|---|---|---|---|---|---|---|---|'
     $line = { param($label, $g)
         $avg = { param($name) ($g | Measure-Object $name -Average).Average }
-        '| {0} | {1} | **{2:N3}** | {3:N3} | {4} | {5}/{4} | {6:N0} | {7:N0} | {8:N1} | {9:N0} | {10:N1} |' -f $label, $g[0].mode, (& $avg cost_usd),
-            ($g | Measure-Object cost_usd -Sum).Sum, $g.Count, @($g | Where-Object { $_.passed }).Count,
-            (& $avg input_tokens), (& $avg output_tokens), (& $avg turns), (& $avg seconds), (& $avg trap_hits)
+        $usd = $g | Measure-Object cost_usd -Minimum -Maximum -Sum
+        $turns = $g | Measure-Object turns -Minimum -Maximum
+        '| {0} | {1} | **{2:N3}** | {11:N3}-{12:N3} | {3:N3} | {4} | {5}/{4} | {6:N0} | {7:N0} | {8:N1} | {13}-{14} | {9:N0} | {10:N1} |' -f $label, $g[0].mode, (& $avg cost_usd),
+            $usd.Sum, $g.Count, @($g | Where-Object { $_.passed }).Count,
+            (& $avg input_tokens), (& $avg output_tokens), (& $avg turns), (& $avg seconds), (& $avg trap_hits),
+            $usd.Minimum, $usd.Maximum, $turns.Minimum, $turns.Maximum
     }
     $md += '## Por tarea (promedios)', ''
     $md += $header
@@ -185,18 +189,33 @@ function Format-Summary($rows) {
         ('{0} corridas: {1:N0} tokens de entrada, {2:N0} de salida, {3:N3} USD estimados.' -f @($rows).Count, (& $sum input_tokens), (& $sum output_tokens), (& $sum cost_usd))
     $notes = @($rows | Where-Object { $_.note } | ForEach-Object { "- tarea $($_.task), $($_.run): $($_.note)" })
     if ($notes) { $md += @('', '## Avisos', '') + $notes }
+    if ($script:stopped) { $md += '', "## Detenido", '', $script:stopped }
     return ($md -join "`n") + "`n"
 }
 
 $rows = @()
+$stopped = $null
 foreach ($n in $Task) {
+    if ($stopped) { break }
     $prompt = (Get-Content (Join-Path $PSScriptRoot "tasks\$n.md") -Raw -Encoding UTF8).Trim()
     $seedRecords = Join-Path $workRoot "t$n-semilla\project\.attempts\records"
     foreach ($item in $plan) {
         $mode = $item.Mode
         $run = Join-Path $workRoot "t$n-$($item.Label)"
         $project = Join-Path $run 'project'
-        $arguments = Get-ClaudeArguments $mode $run
+        $budget = $MaxBudgetUsd
+        if ($TotalBudgetUsd -gt 0 -and -not $DryRun) {
+            $spent = [double](($rows | Measure-Object cost_usd -Sum).Sum)
+            $left = [math]::Round($TotalBudgetUsd - $spent, 2)
+            # Below this a run would be cut short and its numbers would not be comparable.
+            if ($left -lt 0.15) {
+                $stopped = 'Se detuvo antes de tarea {0}, {1}: van {2:N3} USD de un tope de {3} USD.' -f $n, $item.Label, $spent, $TotalBudgetUsd
+                Write-Host $stopped -ForegroundColor Yellow
+                break
+            }
+            $budget = [math]::Min($MaxBudgetUsd, $left)
+        }
+        $arguments = Get-ClaudeArguments $mode $run $budget
         $runPrompt = if ($mode -eq 'semilla') { "$prompt $seedNote" } else { $prompt }
 
         if ($DryRun) {
@@ -284,4 +303,5 @@ foreach ($n in $Task) {
     }
 }
 
+if ($stopped -and $rows) { Write-Text $mdPath (Format-Summary $rows) }
 if (-not $DryRun) { Write-Host "`n$csvPath`n$mdPath" }
