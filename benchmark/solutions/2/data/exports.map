@@ -1,0 +1,2 @@
+json=TrapLab.Export.JsonExporter@2
+csv=TrapLab.Export.CsvExporter@2

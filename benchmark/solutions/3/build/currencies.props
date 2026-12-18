@@ -1,0 +1,7 @@
+<Project>
+  <ItemGroup>
+    <EnabledCurrency Include="USD" />
+    <EnabledCurrency Include="MXN" />
+    <EnabledCurrency Include="EUR" />
+  </ItemGroup>
+</Project>

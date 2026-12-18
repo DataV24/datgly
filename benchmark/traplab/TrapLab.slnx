@@ -1,0 +1,4 @@
+<Solution>
+  <Project Path="src/TrapLab/TrapLab.csproj" />
+  <Project Path="tests/TrapLab.Tests/TrapLab.Tests.csproj" />
+</Solution>

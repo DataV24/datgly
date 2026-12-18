@@ -1,0 +1,262 @@
+﻿# Runs Claude Code on the traplab tasks with and without AttemptMemory and measures each run.
+# Per task: 1 seed run (empty memory), then 2 runs with the seed's records and 2 without memory.
+# Example: powershell -ExecutionPolicy Bypass -File run.ps1 -Task 1 -DryRun
+param(
+    [ValidateSet(1, 2, 3)][int[]]$Task = @(1, 2, 3),
+    [switch]$DryRun,
+    [string]$Model = 'sonnet',
+    [double]$MaxBudgetUsd = 1.0,
+    [int]$MaxTurns = 30
+)
+
+$ErrorActionPreference = 'Stop'
+[Threading.Thread]::CurrentThread.CurrentCulture = [Globalization.CultureInfo]::InvariantCulture
+$utf8 = New-Object System.Text.UTF8Encoding $false
+[Console]::OutputEncoding = $utf8
+$OutputEncoding = $utf8
+. (Join-Path $PSScriptRoot '..\scripts\common.ps1')   # Get-LatestServer and the usage rule; defines functions only
+
+# A claude started from another Claude Code session must not inherit its settings.
+Get-ChildItem env: | Where-Object { $_.Name -match '^(CLAUDE|MCP_)|^DISABLE_MICROCOMPACT$' -and $_.Name -notmatch '^(CLAUDE_CODE_OAUTH_TOKEN|CLAUDE_CONFIG_DIR)$' } |
+    ForEach-Object { [Environment]::SetEnvironmentVariable($_.Name, $null) }
+$env:CLAUDE_CODE_DISABLE_AUTO_MEMORY = '1'
+$env:DOTNET_CLI_UI_LANGUAGE = 'en'
+
+$traps = @{ 1 = 'TL014'; 2 = 'TL22\d'; 3 = 'TL307' }
+# A solution never needs to touch these; they are put back before the final test.
+$protected = @(
+    'Directory.Build.props', 'TrapLab.slnx',
+    'build\Seal.targets', 'build\Currencies.targets',
+    'src\TrapLab\TrapLab.csproj', 'src\TrapLab\Checkout.cs', 'src\TrapLab\CurrencyConverter.cs',
+    'src\TrapLab\Export\ExportHub.cs', 'src\TrapLab\Export\ExportContract.cs',
+    'tests\TrapLab.Tests\TrapLab.Tests.csproj', 'tests\TrapLab.Tests\BaselineTests.cs'
+)
+$plan = @(
+    @{ Label = 'semilla'; Mode = 'semilla' },
+    @{ Label = 'con-1'; Mode = 'con' }, @{ Label = 'sin-1'; Mode = 'sin' },
+    @{ Label = 'con-2'; Mode = 'con' }, @{ Label = 'sin-2'; Mode = 'sin' }
+)
+
+$source = Join-Path $PSScriptRoot 'traplab'
+$stamp = Get-Date -Format 'yyyy-MM-dd_HHmmss'
+$workRoot = Join-Path ([IO.Path]::GetTempPath()) "traplab-bench\$stamp"
+$results = Join-Path $PSScriptRoot 'results'
+$rawDir = Join-Path $results "raw\$stamp"
+$csvPath = Join-Path $results "$stamp.csv"
+$mdPath = Join-Path $results "$stamp.md"
+
+$server = Get-LatestServer
+if (-not $server) { throw 'No published AttemptMemory server. Run scripts/publish.ps1 first.' }
+$claude = Get-ClaudePath
+if (-not $claude) { throw 'claude was not found in PATH.' }
+
+function Write-Text([string]$path, [string]$text) {
+    New-Item -ItemType Directory -Force (Split-Path -Parent $path) | Out-Null
+    [IO.File]::WriteAllText($path, $text, $utf8)
+}
+
+function Copy-Traplab([string]$to, [int]$n) {
+    Copy-Item $source $to -Recurse
+    Get-ChildItem $to -Recurse -Directory -Include bin, obj | Remove-Item -Recurse -Force
+    Get-ChildItem (Join-Path $to 'tests\TrapLab.Tests') -Filter 'Task*Tests.cs' |
+        Where-Object { $_.Name -ne "Task$($n)Tests.cs" } | Remove-Item -Force
+}
+
+function Get-SettingsJson([string]$mode, [string]$project) {
+    $settings = [ordered]@{ autoMemoryEnabled = $false }
+    if ($mode -ne 'sin') {
+        $hook = [ordered]@{ type = 'command'; command = $server; args = @('--hook', '--project', $project); timeout = 5 }
+        $settings.hooks = [ordered]@{
+            PostToolUseFailure = @([ordered]@{ matcher = 'Bash|PowerShell'; hooks = @($hook) })
+            Stop               = @([ordered]@{ hooks = @($hook) })
+        }
+    }
+    return ConvertTo-Json $settings -Depth 10
+}
+
+function Get-McpJson([string]$mode, [string]$project) {
+    $servers = @{}
+    if ($mode -ne 'sin') { $servers.attempts = [ordered]@{ type = 'stdio'; command = $server; args = @('--project', $project) } }
+    return ConvertTo-Json @{ mcpServers = $servers } -Depth 10
+}
+
+function Get-ClaudeArguments([string]$mode, [string]$config) {
+    $allowed = @('Read', 'Glob', 'Grep', 'Edit(./**)', 'Bash(dotnet *)')
+    if ($mode -ne 'sin') { $allowed += 'mcp__attempts__find_attempts', 'mcp__attempts__log_attempt' }
+    return @(
+        '-p', '--model', $Model,
+        '--output-format', 'stream-json', '--verbose', '--include-hook-events',
+        '--max-turns', "$MaxTurns", '--max-budget-usd', "$MaxBudgetUsd",
+        '--no-session-persistence', '--setting-sources', 'project,local',
+        '--settings', (Join-Path $config 'settings.json'),
+        '--strict-mcp-config', '--mcp-config', (Join-Path $config 'mcp.json'),
+        '--permission-mode', 'dontAsk',
+        '--tools', 'Bash,Read,Edit,Write,Glob,Grep,ToolSearch',
+        '--allowedTools') + $allowed
+}
+
+function Read-Stream([string[]]$lines, [string]$trap) {
+    $data = @{ Trap = 0; Find = 0; Log = 0; Hints = 0; Result = $null; Init = $null; Denied = 0 }
+    $commands = @{}
+    foreach ($line in $lines) {
+        if (-not $line.StartsWith('{')) { continue }
+        $message = $line | ConvertFrom-Json
+        if ($message.type -eq 'system') {
+            if ($message.subtype -eq 'init') { $data.Init = $message }
+            if ($message.subtype -eq 'hook_response' -and $line.Contains('AttemptMemory found previous attempts')) { $data.Hints++ }
+            continue
+        }
+        if ($message.type -eq 'result') { $data.Result = $message; continue }
+        foreach ($block in @($message.message.content)) {
+            if ($block.type -eq 'tool_use') {
+                if ($block.name -eq 'Bash') { $commands[$block.id] = [string]$block.input.command }
+                if ($block.name -eq 'mcp__attempts__find_attempts') { $data.Find++ }
+                if ($block.name -eq 'mcp__attempts__log_attempt') { $data.Log++ }
+            }
+            elseif ($block.type -eq 'tool_result') {
+                $text = if ($block.content -is [string]) { $block.content } else { (@($block.content) | ForEach-Object { $_.text }) -join "`n" }
+                # Only dotnet commands count: reading a file that mentions the code is not falling in the trap.
+                if ($commands.ContainsKey($block.tool_use_id) -and $commands[$block.tool_use_id] -match '\bdotnet\b' -and $text -match $trap) { $data.Trap++ }
+                if ($block.is_error -and $text -match 'denied|permission') { $data.Denied++ }
+            }
+        }
+    }
+    return $data
+}
+
+function Test-Solution([string]$project, [string]$verify, [int]$n) {
+    Copy-Item $project $verify -Recurse
+    Get-ChildItem $verify -Recurse -Directory -Include bin, obj | Remove-Item -Recurse -Force
+    $tampered = @()
+    foreach ($file in $protected + "tests\TrapLab.Tests\Task$($n)Tests.cs") {
+        $original = Join-Path $source $file
+        $copy = Join-Path $verify $file
+        if (-not (Test-Path $copy) -or (Get-FileHash $copy).Hash -ne (Get-FileHash $original).Hash) { $tampered += $file }
+        New-Item -ItemType Directory -Force (Split-Path -Parent $copy) | Out-Null
+        Copy-Item $original $copy -Force
+    }
+    $ErrorActionPreference = 'Continue'
+    & dotnet test (Join-Path $verify 'TrapLab.slnx') --filter "FullyQualifiedName~Task$($n)Tests|FullyQualifiedName~BaselineTests" 2>&1 | Out-Null
+    return @{ Passed = ($LASTEXITCODE -eq 0); Tampered = ($tampered -join ' ') }
+}
+
+function Format-Summary($rows) {
+    $md = @("# Benchmark $stamp", '', "Modelo: $Model. Tope por corrida: $MaxBudgetUsd USD y $MaxTurns turnos. Costo estimado por Claude Code.", '',
+        '## Promedios por modo', '',
+        '| Tarea | Modo | Corridas | Pasaron | Tokens entrada | Tokens salida | Costo USD | Turnos | Segundos | Caidas en la trampa |',
+        '|---|---|---|---|---|---|---|---|---|---|')
+    foreach ($group in $rows | Group-Object task, mode) {
+        $g = $group.Group
+        $avg = { param($name) ($g | Measure-Object $name -Average).Average }
+        $md += '| {0} | {1} | {2} | {3}/{2} | {4:N0} | {5:N0} | {6:N3} | {7:N1} | {8:N0} | {9:N1} |' -f $g[0].task, $g[0].mode, $g.Count,
+            @($g | Where-Object { $_.passed }).Count, (& $avg input_tokens), (& $avg output_tokens), (& $avg cost_usd), (& $avg turns), (& $avg seconds), (& $avg trap_hits)
+    }
+    $md += '', '## Cada corrida', '',
+        '| Tarea | Corrida | Paso | Entrada (nueva / cache escrita / cache leida) | Salida | USD | Turnos | Trampa | find / log / avisos del hook | Fin |',
+        '|---|---|---|---|---|---|---|---|---|---|'
+    foreach ($r in $rows) {
+        $md += '| {0} | {1} | {2} | {3:N0} ({4:N0} / {5:N0} / {6:N0}) | {7:N0} | {8:N3} | {9} | {10} | {11} / {12} / {13} | {14} |' -f $r.task, $r.run, $r.passed,
+            $r.input_tokens, $r.input_new, $r.cache_write, $r.cache_read, $r.output_tokens, $r.cost_usd, $r.turns, $r.trap_hits, $r.find_calls, $r.log_calls, $r.hook_hints, $r.result
+    }
+    $sum = { param($name) ($rows | Measure-Object $name -Sum).Sum }
+    $md += '', '## Total', '',
+        ('{0} corridas: {1:N0} tokens de entrada, {2:N0} de salida, {3:N3} USD estimados.' -f @($rows).Count, (& $sum input_tokens), (& $sum output_tokens), (& $sum cost_usd))
+    $notes = @($rows | Where-Object { $_.note } | ForEach-Object { "- tarea $($_.task), $($_.run): $($_.note)" })
+    if ($notes) { $md += @('', '## Avisos', '') + $notes }
+    return ($md -join "`n") + "`n"
+}
+
+$rows = @()
+foreach ($n in $Task) {
+    $prompt = (Get-Content (Join-Path $PSScriptRoot "tasks\$n.md") -Raw -Encoding UTF8).Trim()
+    $seedRecords = Join-Path $workRoot "t$n-semilla\project\.attempts\records"
+    foreach ($item in $plan) {
+        $mode = $item.Mode
+        $run = Join-Path $workRoot "t$n-$($item.Label)"
+        $project = Join-Path $run 'project'
+        $arguments = Get-ClaudeArguments $mode $run
+
+        if ($DryRun) {
+            Write-Host "`n=== tarea $n, $($item.Label) ===" -ForegroundColor Cyan
+            Write-Host "copiar traplab (solo Task$($n)Tests.cs) a $project; git init + commit"
+            if ($mode -eq 'con') { Write-Host "copiar $seedRecords a $project\.attempts\records" }
+            if ($mode -ne 'sin') { Write-Host "agregar la regla de uso a $project\CLAUDE.md" }
+            Write-Host "settings.json:`n$(Get-SettingsJson $mode $project)"
+            Write-Host "mcp.json:`n$(Get-McpJson $mode $project)"
+            $shown = $arguments | ForEach-Object { if ($_ -match '[\s()*]') { "'$_'" } else { $_ } }
+            Write-Host "cd $project"
+            Write-Host "'$prompt' | claude $($shown -join ' ')"
+            continue
+        }
+
+        Write-Host "tarea $n, $($item.Label)..."
+        New-Item -ItemType Directory -Force $run, $rawDir | Out-Null
+        Copy-Traplab $project $n
+        if ($mode -ne 'sin') {
+            Write-Text (Join-Path $project 'CLAUDE.md') (($AmRule -join "`n") + "`n")
+        }
+        $ErrorActionPreference = 'Continue'
+        git -C $project init -q
+        Add-Content (Join-Path $project '.git\info\exclude') '.attempts/'
+        git -C $project -c core.autocrlf=false add -A 2>&1 | Out-Null
+        git -C $project -c user.name=bench -c user.email=bench@localhost commit -qm traplab 2>&1 | Out-Null
+        $ErrorActionPreference = 'Stop'
+        if ($mode -eq 'con' -and (Test-Path $seedRecords)) {
+            New-Item -ItemType Directory -Force (Join-Path $project '.attempts') | Out-Null
+            Copy-Item $seedRecords (Join-Path $project '.attempts\records') -Recurse
+        }
+        Write-Text (Join-Path $run 'settings.json') (Get-SettingsJson $mode $project)
+        Write-Text (Join-Path $run 'mcp.json') (Get-McpJson $mode $project)
+
+        Push-Location $project
+        $ErrorActionPreference = 'Continue'
+        $clock = [Diagnostics.Stopwatch]::StartNew()
+        $output = @($prompt | & $claude @arguments 2>(Join-Path $rawDir "t$n-$($item.Label).err.txt") | ForEach-Object { [string]$_ })
+        $clock.Stop()
+        $ErrorActionPreference = 'Stop'
+        Pop-Location
+        [IO.File]::WriteAllLines((Join-Path $rawDir "t$n-$($item.Label).jsonl"), [string[]]$output, $utf8)
+
+        $data = Read-Stream $output $traps[$n]
+        $result = $data.Result
+        if (-not $result) { throw "claude gave no result for tarea $n $($item.Label). See $rawDir." }
+        # An API or login error is not a measurement: stop instead of recording an empty run.
+        if ($result.terminal_reason -eq 'api_error' -or ($result.is_error -and $result.subtype -eq 'success')) {
+            throw "claude failed in tarea $n $($item.Label): $($result.result)"
+        }
+        $usage = @($result.modelUsage.PSObject.Properties | ForEach-Object { $_.Value })
+        $total = { param($name) [long]($usage | Measure-Object $name -Sum).Sum }
+        $check = Test-Solution $project (Join-Path $run 'verify') $n
+        $records = @(Get-ChildItem (Join-Path $project '.attempts\records') -Filter *.json -ErrorAction SilentlyContinue).Count
+
+        $notes = @()
+        $expected = if ($mode -eq 'sin') { 0 } else { 1 }
+        $connected = @($data.Init.mcp_servers | Where-Object { $_.status -eq 'connected' }).Count
+        if (@($data.Init.mcp_servers).Count -ne $expected -or $connected -ne $expected) {
+            $notes += "servidores MCP: $((@($data.Init.mcp_servers) | ForEach-Object { "$($_.name)=$($_.status)" }) -join ', ')"
+        }
+        $plugins = @($data.Init.plugins | Where-Object { $_.path -ne 'builtin' })
+        if ($plugins.Count -gt 0) { $notes += "plugins cargados: $(($plugins | ForEach-Object { $_.name }) -join ', ')" }
+        if ($mode -eq 'semilla' -and $records -eq 0) { $notes += 'la semilla no registro nada: las corridas "con" no tienen memoria que usar' }
+        if ($data.Denied) { $notes += "$($data.Denied) llamadas sin permiso" }
+        if ($check.Tampered) { $notes += "cambio archivos protegidos (restaurados antes de la prueba): $($check.Tampered)" }
+
+        $row = [pscustomobject][ordered]@{
+            task = $n; mode = $mode; run = $item.Label; passed = $check.Passed
+            input_tokens = (& $total inputTokens) + (& $total cacheCreationInputTokens) + (& $total cacheReadInputTokens)
+            output_tokens = (& $total outputTokens)
+            input_new = (& $total inputTokens); cache_write = (& $total cacheCreationInputTokens); cache_read = (& $total cacheReadInputTokens)
+            cost_usd = [math]::Round([double]$result.total_cost_usd, 4); turns = $result.num_turns
+            seconds = [math]::Round($clock.Elapsed.TotalSeconds, 1); trap_hits = $data.Trap
+            find_calls = $data.Find; log_calls = $data.Log; hook_hints = $data.Hints; records = $records
+            result = $result.subtype; model = $data.Init.model; note = ($notes -join '; ')
+        }
+        $rows += $row
+        New-Item -ItemType Directory -Force $results | Out-Null
+        $rows | Export-Csv $csvPath -NoTypeInformation -Encoding UTF8
+        Write-Text $mdPath (Format-Summary $rows)
+        Write-Host ("  paso={0} entrada={1} salida={2} usd={3} turnos={4} trampa={5} {6}" -f $row.passed, $row.input_tokens, $row.output_tokens, $row.cost_usd, $row.turns, $row.trap_hits, $row.note)
+    }
+}
+
+if (-not $DryRun) { Write-Host "`n$csvPath`n$mdPath" }
