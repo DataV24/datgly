@@ -208,7 +208,7 @@ Al terminar:
 
    Si dice "records: 0" y "hook prompts seen: 0", revisa que pusiste la
    ruta correcta del proyecto.
-3. Abre el formulario de la prueba: FORM_URL
+3. Abre el formulario de la prueba: https://forms.gle/addfQ8fXesQNxWih7
 
    Ahí pegas el texto de stats tal cual y respondes unas preguntas
    cortas: en qué lenguaje está tu proyecto, cuándo instalaste Datgly, y
