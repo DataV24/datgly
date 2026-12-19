@@ -212,7 +212,7 @@ public class InstallerTests
         var before = InstallSandbox.Snapshot(p);
         Assert.Equal(0, s.Install(p));
         var local = File.ReadAllText(Path.Combine(p, "CLAUDE.local.md"));
-        Assert.StartsWith(RuleText.AgentsImport + "\r\n", local);
+        Assert.StartsWith(RuleText.AgentsImport + Environment.NewLine, local);
         Assert.Contains(RuleText.Rule[0], local);
         Assert.Equal(0, s.Install(p));
         Assert.Equal(1, InstallSandbox.Count(Path.Combine(p, "CLAUDE.local.md"), RuleText.AgentsImport));
@@ -437,7 +437,7 @@ public class InstallerTests
         foreach (var version in new[] { "2.0.0", "3.0.0" })
         {
             s.Version = version;
-            var download = Path.Combine(s.Root, "download" + version, "datgly.exe");
+            var download = Path.Combine(s.Root, "download" + version, Settings.ExeName);
             InstallSandbox.Write(download, "not a program, version " + version);
             Assert.Equal(0, s.Update(download));
         }
@@ -451,7 +451,7 @@ public class InstallerTests
         Assert.Equal(s.InstalledExe, Settings.McpJsonCommand(Settings.Read(Path.Combine(c, ".mcp.json"))));
         // 1.0.0 is unused and older than the previous version, so it goes; 2.0.0 stays as the previous one.
         Assert.False(File.Exists(v1));
-        Assert.True(File.Exists(Path.Combine(s.Paths.Bin, "2.0.0", "datgly.exe")));
+        Assert.True(File.Exists(Path.Combine(s.Paths.Bin, "2.0.0", Settings.ExeName)));
 
         Assert.Equal(0, s.Uninstall(a));
         Assert.Equal(before, InstallSandbox.Snapshot(a));

@@ -31,8 +31,9 @@ tres respuestas cortas sobre tu experiencia. Nada más.
 
 ## Qué necesitas
 
-- Una computadora con Windows 10 u 11. Por ahora no funciona en Mac ni en
-  Linux.
+- Una computadora con Windows 10 u 11, o con Linux siguiendo la
+  [sección de Linux del README en español](README.es.md#linux). Por ahora
+  no funciona en Mac.
 - Un plan de pago de Claude que incluya Claude Code, como Pro o superior.
 - Claude Code, de una de estas dos formas:
   - En la terminal. Para instalarlo, abre PowerShell y pega:

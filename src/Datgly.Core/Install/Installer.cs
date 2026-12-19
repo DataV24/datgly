@@ -6,12 +6,12 @@ using System.Text.RegularExpressions;
 namespace Datgly.Core.Install;
 
 /// <summary>
-/// datgly install, uninstall and update. Install copies the running .exe to %USERPROFILE%\.datgly\bin\&lt;version&gt;\,
+/// datgly install, uninstall and update. Install copies the running program to ~/.datgly/bin/&lt;version&gt;/,
 /// registers the MCP server and the hooks with that copy, writes the usage rule in CLAUDE.local.md and keeps
 /// all of it out of git. Running it again changes nothing. Uninstall puts every file back and never deletes
 /// .attempts/, which holds the user's records. An AttemptMemory install (the old name) is migrated.
 /// </summary>
-public sealed class Installer(DatglyPaths paths, IClaudeCli claude, TextWriter output)
+public sealed partial class Installer(DatglyPaths paths, IClaudeCli claude, TextWriter output)
 {
     private string _language = "en";
 
@@ -74,7 +74,7 @@ public sealed class Installer(DatglyPaths paths, IClaudeCli claude, TextWriter o
         if (useLocal)
         {
             var command = ClaudeCli.LocalMcpCommand(claude, directory, Settings.ServerName);
-            if (command is not null && !Settings.IsDatglyExe(command))
+            if (command is not null && !Settings.IsDatglyCommand(command))
                 throw Failure($"There is already an MCP server named 'datgly' here that is not Datgly ({command}). Nothing was changed.",
                     $"Ya hay aquí un servidor MCP llamado 'datgly' que no es Datgly ({command}). No se cambió nada.");
             var old = ClaudeCli.LocalMcpCommand(claude, directory, Settings.LegacyServerName);
@@ -84,7 +84,7 @@ public sealed class Installer(DatglyPaths paths, IClaudeCli claude, TextWriter o
         {
             mcpJson = ReadOrFail(mcpJsonPath);
             var command = Settings.McpJsonCommand(mcpJson);
-            if (command is not null && !Settings.IsDatglyExe(command))
+            if (command is not null && !Settings.IsDatglyCommand(command))
                 throw Failure($"{mcpJsonPath} already has an MCP server named 'datgly' that is not Datgly ({command}). Nothing was changed.",
                     $"{mcpJsonPath} ya tiene un servidor MCP llamado 'datgly' que no es Datgly ({command}). No se cambió nada.");
             if (File.Exists(mcpJsonPath) && git is not null && GitContext.IsTracked(directory, ".mcp.json"))
@@ -309,11 +309,11 @@ public sealed class Installer(DatglyPaths paths, IClaudeCli claude, TextWriter o
             foreach (var name in new[] { Settings.ServerName, Settings.LegacyServerName })
             {
                 var command = ClaudeCli.LocalMcpCommand(claude, directory, name);
-                if (!(name == Settings.ServerName ? Settings.IsDatglyExe(command) : Settings.IsLegacyExe(command))) continue;
+                if (!(name == Settings.ServerName ? Settings.IsDatglyCommand(command) : Settings.IsLegacyExe(command))) continue;
                 // Folders of one repository share the local scope: hand it to another installed one, if any.
                 var sibling = name == Settings.ServerName
                     ? others.FirstOrDefault(o => entry.GitRoot is not null && o.Mcp != "file"
-                        && string.Equals(o.GitRoot, entry.GitRoot, StringComparison.OrdinalIgnoreCase) && Directory.Exists(o.Path))
+                        && PathComparison.Same(o.GitRoot, entry.GitRoot) && Directory.Exists(o.Path))
                     : null;
                 if (sibling is not null)
                 {
@@ -367,7 +367,7 @@ public sealed class Installer(DatglyPaths paths, IClaudeCli claude, TextWriter o
         // 3. git exclude. Lines another installed project of the same repository needs stay.
         if (entry.Exclude is { } exclude)
         {
-            var sharing = others.Where(o => o.Exclude is not null && string.Equals(o.Exclude.Path, exclude.Path, StringComparison.OrdinalIgnoreCase)).ToList();
+            var sharing = others.Where(o => o.Exclude is not null && PathComparison.Same(o.Exclude.Path, exclude.Path)).ToList();
             var needed = sharing.SelectMany(o => o.Exclude!.Lines).ToHashSet(StringComparer.Ordinal);
             var remove = exclude.Added.Where(l => !needed.Contains(l)).ToList();
             foreach (var line in exclude.Added.Where(needed.Contains))
@@ -469,9 +469,17 @@ public sealed class Installer(DatglyPaths paths, IClaudeCli claude, TextWriter o
             var latin = TrackedFiles.Latin1;
             var text = latin.GetString(File.ReadAllBytes(settingsPath));
             var jsonExe = latin.GetString(TrackedFiles.Utf8.GetBytes(JsonEscape(exe)));
-            var pattern = @"(""command""\s*:\s*"")[^""]*datgly\.exe("")";
-            var count = Regex.Matches(text, pattern, RegexOptions.IgnoreCase).Count;
-            text = Regex.Replace(text, pattern, m => m.Groups[1].Value + jsonExe + m.Groups[2].Value, RegexOptions.IgnoreCase);
+            // Only commands whose file name is exactly datgly.exe or datgly change.
+            var count = 0;
+            text = CommandValue().Replace(text, m =>
+            {
+                string? command;
+                try { command = JsonSerializer.Deserialize<string>(TrackedFiles.Utf8.GetString(latin.GetBytes(m.Groups[2].Value))); }
+                catch (JsonException) { return m.Value; }
+                if (!Settings.IsDatglyCommand(command)) return m.Value;
+                count++;
+                return m.Groups[1].Value + "\"" + jsonExe + "\"";
+            });
             TrackedFiles.WriteOurs(entry.Settings, settingsPath, latin.GetBytes(text));
             Say($"Updated {count} hook command(s) in {settingsPath}", $"Actualicé {count} comando(s) de hooks en {settingsPath}");
             if (count < 3)
@@ -517,20 +525,24 @@ public sealed class Installer(DatglyPaths paths, IClaudeCli claude, TextWriter o
 
     private static string JsonEscape(string value) => JsonSerializer.Serialize(value)[1..^1];
 
+    /// <summary>A "command": "..." pair of a JSON file; group 2 is the string with its quotes.</summary>
+    [GeneratedRegex(@"(""command""\s*:\s*)(""(?:[^""\\]|\\.)*"")")]
+    private static partial Regex CommandValue();
+
     /// <summary>Deletes versions in bin that no project uses, keeping the running one and the newest other one.</summary>
     private void DeleteOldVersions(string exe, List<ProjectEntry> entries)
     {
         if (!Directory.Exists(paths.Bin)) return;
-        var used = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { Path.GetDirectoryName(exe)! };
+        var used = new HashSet<string>(PathComparison.Comparer) { Path.GetDirectoryName(exe)! };
         foreach (var entry in entries.Where(e => Directory.Exists(e.Path)))
         {
             foreach (var file in new[] { Path.Combine(entry.Path, ".claude", "settings.local.json"), Path.Combine(entry.Path, ".mcp.json") })
             {
                 var text = File.Exists(file) ? File.ReadAllText(file) : "";
-                foreach (Match m in Regex.Matches(text, @"""command""\s*:\s*(""(?:[^""\\]|\\.)*"")"))
+                foreach (Match m in CommandValue().Matches(text))
                 {
-                    var command = JsonSerializer.Deserialize<string>(m.Groups[1].Value);
-                    if (Settings.IsDatglyExe(command)) used.Add(Path.GetDirectoryName(command!)!);
+                    var command = JsonSerializer.Deserialize<string>(m.Groups[2].Value);
+                    if (Settings.IsDatglyCommand(command)) used.Add(Path.GetDirectoryName(command!)!);
                 }
             }
         }
@@ -555,7 +567,7 @@ public sealed class Installer(DatglyPaths paths, IClaudeCli claude, TextWriter o
     // ---------- shared ----------
 
     /// <summary>
-    /// Copies the running .exe to bin\&lt;version&gt;\datgly.exe and returns that path. A different build with the
+    /// Copies the running program to bin\&lt;version&gt;\datgly.exe (datgly on Linux), able to run, and returns that path. A different build with the
     /// same version (a local one, say) goes to bin\&lt;version&gt;-&lt;hash&gt;\, because the first one may be running.
     /// </summary>
     public string InstallBinary(string currentExe, string version)
@@ -565,16 +577,29 @@ public sealed class Installer(DatglyPaths paths, IClaudeCli claude, TextWriter o
             throw Failure($"Cannot find the running program at {source}.", $"No encuentro el programa en {source}.");
         var name = Regex.Replace(version, @"[^A-Za-z0-9._-]", "_");
         var target = Path.Combine(paths.Bin, name, Settings.ExeName);
-        if (string.Equals(source, target, StringComparison.OrdinalIgnoreCase)) return target;
+        if (PathComparison.Same(source, target)) return target;
         if (File.Exists(target) && !SameBytes(source, target))
             target = Path.Combine(paths.Bin, name + "-" + Hash(source)[..8], Settings.ExeName);
-        if (string.Equals(source, target, StringComparison.OrdinalIgnoreCase) || (File.Exists(target) && SameBytes(source, target)))
-            return target;
+        if (PathComparison.Same(source, target) || (File.Exists(target) && SameBytes(source, target)))
+            return MakeExecutable(target);
         Directory.CreateDirectory(Path.GetDirectoryName(target)!);
         var temp = target + ".tmp";
         File.Copy(source, temp, overwrite: true);
         File.Move(temp, target, overwrite: true);
-        return target;
+        return MakeExecutable(target);
+    }
+
+    /// <summary>On Linux the copy must keep the permission to run, whatever the downloaded file had.</summary>
+    private static string MakeExecutable(string path)
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            const UnixFileMode run = UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute
+                | UnixFileMode.GroupRead | UnixFileMode.GroupExecute | UnixFileMode.OtherRead | UnixFileMode.OtherExecute;
+            var mode = File.GetUnixFileMode(path);
+            if ((mode & run) != run) File.SetUnixFileMode(path, mode | run);
+        }
+        return path;
     }
 
     private static string Hash(string path)

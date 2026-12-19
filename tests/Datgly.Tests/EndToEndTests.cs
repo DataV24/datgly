@@ -1,9 +1,10 @@
 using System.Diagnostics;
+using System.Runtime.InteropServices;
 using Datgly.Core.Install;
 
 namespace Datgly.Tests;
 
-/// <summary>Publishes datgly.exe as the release does, installs it in a temp folder and runs it as Claude Code would.</summary>
+/// <summary>Publishes Datgly as the release does (datgly.exe on Windows, datgly on Linux), installs it in a temp folder and runs it as Claude Code would.</summary>
 public class EndToEndTests
 {
     private static string RepoRoot()
@@ -21,16 +22,16 @@ public class EndToEndTests
         return ProcessRunner.Run(info, TimeSpan.FromSeconds(seconds), stdin);
     }
 
-    [Fact]
+    [FactOn("windows", "linux")]
     public async Task PublishedExe_Installs_AndAnswersAHook()
     {
-        if (!OperatingSystem.IsWindows()) return;
         using var s = new InstallSandbox();
         var publish = Path.Combine(s.Root, "publish");
-        var built = Run("dotnet", ["publish", Path.Combine(RepoRoot(), "src", "Datgly", "Datgly.csproj"), "-c", "Release", "-r", "win-x64",
+        var rid = (OperatingSystem.IsWindows() ? "win-" : "linux-") + (RuntimeInformation.OSArchitecture == Architecture.Arm64 ? "arm64" : "x64");
+        var built = Run("dotnet", ["publish", Path.Combine(RepoRoot(), "src", "Datgly", "Datgly.csproj"), "-c", "Release", "-r", rid,
             "--self-contained", "-p:PublishSingleFile=true", "-p:Version=0.0.1-e2e", "-o", publish, "--nologo"], seconds: 600);
         Assert.True(built.ExitCode == 0, built.Message);
-        var exe = Path.Combine(publish, "datgly.exe");
+        var exe = Path.Combine(publish, Settings.ExeName);
         Assert.True(File.Exists(exe));
         // A single file: nothing else is needed next to it.
         Assert.Empty(Directory.GetFiles(publish, "*.dll"));
@@ -47,7 +48,7 @@ public class EndToEndTests
         Assert.True(install.ExitCode == 0, install.Message);
         // Only ASCII: redirected console output uses the OEM code page.
         Assert.Contains("Listo. Abre una sesi", install.Stdout);
-        var installed = Path.Combine(s.Paths.Bin, "0.0.1-e2e", "datgly.exe");
+        var installed = Path.Combine(s.Paths.Bin, "0.0.1-e2e", Settings.ExeName);
         Assert.True(File.Exists(installed));
         Assert.Equal(installed, Settings.McpJsonCommand(Settings.Read(Path.Combine(project, ".mcp.json"))));
 

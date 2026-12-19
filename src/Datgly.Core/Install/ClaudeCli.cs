@@ -39,24 +39,28 @@ public sealed class ClaudeCli : IClaudeCli
         return FindInPath("claude");
     }
 
-    /// <summary>The first match in PATH, trying the extensions of PATHEXT on Windows.</summary>
-    public static string? FindInPath(string name)
+    /// <summary>The first match in PATH: on Windows trying the extensions of PATHEXT, elsewhere only files allowed to run.</summary>
+    public static string? FindInPath(string name, string? pathVariable = null)
     {
         var extensions = OperatingSystem.IsWindows()
             ? (Environment.GetEnvironmentVariable("PATHEXT") ?? ".COM;.EXE;.BAT;.CMD").Split(';', StringSplitOptions.RemoveEmptyEntries)
             : [""];
-        foreach (var folder in (Environment.GetEnvironmentVariable("PATH") ?? "").Split(System.IO.Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries))
+        foreach (var folder in (pathVariable ?? Environment.GetEnvironmentVariable("PATH") ?? "").Split(System.IO.Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries))
         {
             foreach (var extension in extensions)
             {
                 string candidate;
                 try { candidate = System.IO.Path.Combine(folder.Trim('"'), name + extension.ToLowerInvariant()); }
                 catch (ArgumentException) { continue; }
-                if (File.Exists(candidate)) return candidate;
+                if (File.Exists(candidate) && CanRun(candidate)) return candidate;
             }
         }
         return null;
     }
+
+    private static bool CanRun(string file) =>
+        OperatingSystem.IsWindows()
+        || (File.GetUnixFileMode(file) & (UnixFileMode.UserExecute | UnixFileMode.GroupExecute | UnixFileMode.OtherExecute)) != 0;
 
     public ProcessResult Run(string directory, params string[] args)
     {

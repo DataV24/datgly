@@ -20,7 +20,7 @@ public static class FileNotes
         var paths = record.Files
             .Select(f => Relative(f, projectRoot))
             .OfType<string>()
-            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .Distinct(PathComparison.Comparer)
             .ToList();
         if (paths.Count == 0)
             return "";
@@ -110,7 +110,7 @@ public static class FileNotes
     // -z output: "added\tdeleted\tpath\0"; binary files show "-" for both counts.
     private static Dictionary<string, (int Added, int Deleted)> ParseNumstat(string output)
     {
-        var result = new Dictionary<string, (int, int)>(StringComparer.OrdinalIgnoreCase);
+        var result = new Dictionary<string, (int, int)>(PathComparison.Comparer);
         foreach (var entry in output.Split('\0', StringSplitOptions.RemoveEmptyEntries))
         {
             var parts = entry.Trim('\n').Split('\t', 3);

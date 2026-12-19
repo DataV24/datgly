@@ -1,6 +1,7 @@
 name: release
 
-# Pushing a tag such as v0.1.0 builds, tests and publishes datgly.exe in a GitHub Release.
+# Pushing a tag such as v0.1.0 builds and tests on Windows and Linux, publishes datgly.exe and
+# datgly-linux-x64, and creates a GitHub Release with both and their SHA-256. If a job fails, there is no Release.
 on:
   push:
     tags:
@@ -10,7 +11,7 @@ permissions:
   contents: write
 
 jobs:
-  release:
+  windows:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v7
@@ -40,11 +41,80 @@ jobs:
           $hash = (Get-FileHash out/datgly.exe -Algorithm SHA256).Hash.ToLowerInvariant()
           "$hash  datgly.exe" | Out-File -FilePath out/datgly.exe.sha256 -Encoding ascii -NoNewline
 
-      - name: Create the release
+      - uses: actions/upload-artifact@v7
+        with:
+          name: windows
+          path: |
+            out/datgly.exe
+            out/datgly.exe.sha256
+          if-no-files-found: error
+
+  linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Version from the tag
         shell: pwsh
+        run: |
+          $version = '${{ github.ref_name }}'.Substring(1)
+          if ($version -notmatch '^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$') { throw "The tag ${{ github.ref_name }} is not v<major>.<minor>.<patch>." }
+          "VERSION=$version" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
+      - run: dotnet build -p:Version=${{ env.VERSION }}
+      - run: dotnet test --no-build
+
+      # Same as Windows: self-contained, one file, no trimming. The file is renamed so the download says what it is.
+      - name: Publish datgly-linux-x64
+        shell: bash
+        run: |
+          set -euo pipefail
+          dotnet publish src/Datgly/Datgly.csproj -c Release -r linux-x64 --self-contained -p:PublishSingleFile=true -p:Version="$VERSION" -o publish-linux --nologo
+          mkdir -p out
+          mv publish-linux/datgly out/datgly-linux-x64
+          chmod +x out/datgly-linux-x64
+          version="$(./out/datgly-linux-x64 --version | tr -d '\r')"
+          if [ "$version" != "Datgly $VERSION" ]; then echo "datgly-linux-x64 says '$version', expected 'Datgly $VERSION'." >&2; exit 1; fi
+          cd out
+          printf '%s  datgly-linux-x64' "$(sha256sum datgly-linux-x64 | cut -d' ' -f1)" > datgly-linux-x64.sha256
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: linux
+          path: |
+            out/datgly-linux-x64
+            out/datgly-linux-x64.sha256
+          if-no-files-found: error
+
+  release:
+    needs: [windows, linux]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          path: out
+          merge-multiple: true
+
+      - name: Create the release
+        shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
         run: |
-          $hash = (Get-Content out/datgly.exe.sha256).Split(' ')[0]
-          $notes = "Download datgly.exe and follow docs/guia-prueba.md (Spanish) or the README.`n`nSHA-256 of datgly.exe: ``$hash``"
-          gh release create '${{ github.ref_name }}' out/datgly.exe out/datgly.exe.sha256 --title "Datgly $env:VERSION" --notes $notes
+          set -euo pipefail
+          cd out
+          for f in datgly.exe datgly.exe.sha256 datgly-linux-x64 datgly-linux-x64.sha256; do
+            [ -s "$f" ] || { echo "Missing $f" >&2; exit 1; }
+          done
+          windows_hash="$(cut -d' ' -f1 datgly.exe.sha256)"
+          linux_hash="$(cut -d' ' -f1 datgly-linux-x64.sha256)"
+          notes="Windows: download datgly.exe and follow docs/guia-prueba.md (Spanish) or the README.
+          Linux (x64): download datgly-linux-x64 and follow the Linux section of the README.
+
+          SHA-256 of datgly.exe: \`$windows_hash\`
+          SHA-256 of datgly-linux-x64: \`$linux_hash\`"
+          gh release create "$TAG" datgly.exe datgly.exe.sha256 datgly-linux-x64 datgly-linux-x64.sha256 \
+            --repo "$GITHUB_REPOSITORY" --title "Datgly ${TAG#v}" --notes "$notes"

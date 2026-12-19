@@ -74,11 +74,11 @@ Search compares words, so records should be written in the language of the proje
 
 ## Requirements
 
-- Windows 10 or 11 (64-bit). Other systems are not supported yet.
+- Windows 10 or 11 (64-bit), or Linux x64. macOS will come later.
 - [Claude Code](https://code.claude.com/docs), in the terminal or in the Code tab of the Claude desktop app.
 - git (optional, but without it records have no commit and the author is `unknown`).
 
-`datgly.exe` is a single, self-contained file: it does not need .NET installed.
+`datgly.exe` (Windows) and `datgly-linux-x64` (Linux) are single, self-contained files: they do not need .NET installed.
 
 The MCP tools work with any MCP client that runs a local stdio server. The hooks are specific to Claude Code.
 
@@ -97,7 +97,7 @@ The MCP tools work with any MCP client that runs a local stdio server. The hooks
 
 `datgly install`:
 
-- copies itself to `%USERPROFILE%\.datgly\bin\<version>\datgly.exe` and registers that copy, so you can move or delete the file you downloaded;
+- copies itself to `%USERPROFILE%\.datgly\bin\<version>\datgly.exe` (`~/.datgly/bin/<version>/datgly` on Linux) and registers that copy, so you can move or delete the file you downloaded;
 - registers the `datgly` MCP server with local scope (`claude mcp add`). If the `claude` command is not in your `PATH`, for example if you only use the desktop app, it writes the server to the project's `.mcp.json` instead and approves it in `.claude/settings.local.json` (`enabledMcpjsonServers`). If Claude Code still asks to approve the `datgly` server the first time, approve it;
 - adds the three hooks to `.claude/settings.local.json`, keeping what is already there;
 - adds `.attempts/`, `.claude/settings.local.json`, `CLAUDE.local.md` (and `.mcp.json` when it wrote one) to `.git/info/exclude`, without touching your `.gitignore`;
@@ -121,6 +121,18 @@ To move every installed project to a newer version, download the new `datgly.exe
 
 Sessions that are still open keep their version; a new session loads the new one.
 
+### Linux
+
+Download `datgly-linux-x64`, allow it to run and install it the same way:
+
+```bash
+curl -LO https://github.com/DataV24/datgly/releases/latest/download/datgly-linux-x64
+chmod +x datgly-linux-x64
+./datgly-linux-x64 install --project ~/path/to/your/project --language en
+```
+
+To check the download: `curl -LO https://github.com/DataV24/datgly/releases/latest/download/datgly-linux-x64.sha256 && sha256sum -c datgly-linux-x64.sha256`. The other commands are the same with `./datgly-linux-x64` instead of `.\datgly.exe`, for example `./datgly-linux-x64 uninstall --project ~/path/to/your/project`. Install copies it to `~/.datgly/bin/<version>/datgly`, with permission to run.
+
 ## Commands
 
 | Command | What it does |
@@ -142,13 +154,15 @@ Without arguments, or with an unknown one, it prints the help and exits with 1.
 
 ## Build from source
 
-With the [.NET 10 SDK](https://dotnet.microsoft.com/download): `dotnet build` and `dotnet test`. The tests include an end-to-end one that publishes `datgly.exe` as the release does. To publish it yourself:
+With the [.NET 10 SDK](https://dotnet.microsoft.com/download), on Windows or Linux: `dotnet build` and `dotnet test`. The tests include an end-to-end one that publishes Datgly as the release does (`datgly.exe` on Windows, `datgly` on Linux). Tests that only make sense on one system show as skipped on the other. To publish it yourself:
 
 ```powershell
 dotnet publish src/Datgly -c Release -r win-x64 --self-contained -p:PublishSingleFile=true -o publish
 ```
 
-Pushing a tag such as `v0.1.0` runs [`.github/workflows/release.yml`](.github/workflows/release.yml), which builds, tests and creates a GitHub Release with `datgly.exe` and its SHA-256. The version comes from the tag.
+On Linux, use `-r linux-x64`.
+
+Pushing a tag such as `v0.1.0` runs [`.github/workflows/release.yml`](.github/workflows/release.yml), which builds and tests on Windows and Linux and creates a GitHub Release with `datgly.exe`, `datgly-linux-x64` and their SHA-256. The version comes from the tag.
 
 ## Results
 

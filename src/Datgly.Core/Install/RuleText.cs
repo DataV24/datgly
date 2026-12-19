@@ -85,7 +85,7 @@ public static class RuleText
         {
             foreach (var name in new[] { "CLAUDE.md", Path.Combine(".claude", "CLAUDE.md"), LocalFile })
                 if (File.Exists(Path.Combine(folder, name))) return false;
-            if (gitRoot is null || string.Equals(folder, gitRoot, StringComparison.OrdinalIgnoreCase)) break;
+            if (gitRoot is null || PathComparison.Same(folder, gitRoot)) break;
             var parent = Path.GetDirectoryName(folder);
             if (string.IsNullOrEmpty(parent) || parent == folder) break;
             folder = parent.TrimEnd(Path.DirectorySeparatorChar);
@@ -102,7 +102,7 @@ public static class RuleText
         var elsewhere = RuleElsewhere(directory);
         var result = BytesWithRule(bytes, language, elsewhere);
         if (bytes is null && result is not null && NeedsAgentsImport(directory, gitRoot))
-            result = BytesWithRule(TrackedFiles.Utf8.GetBytes(AgentsImport + "\r\n"), language, elsewhere);
+            result = BytesWithRule(TrackedFiles.Utf8.GetBytes(AgentsImport + Environment.NewLine), language, elsewhere);
         return result;
     }
 
@@ -114,7 +114,8 @@ public static class RuleText
     {
         var encoding = TrackedFiles.ByteEncoding(bytes);
         var text = bytes is null ? "" : encoding.GetString(bytes);
-        var eol = text.Contains('\n') && !text.Contains("\r\n") ? "\n" : "\r\n";
+        // A file keeps the line endings it has; a new one (or one without any) gets those of the system.
+        var eol = text.Contains("\r\n") ? "\r\n" : text.Contains('\n') ? "\n" : Environment.NewLine;
         var block = FindBlock(text, Start, End);
         var outside = block.Success ? text.Remove(block.Index, block.Length) : text;
         var byHand = ruleElsewhere || HasRule(outside);

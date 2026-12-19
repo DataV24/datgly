@@ -54,15 +54,15 @@ public sealed class FakeClaude(bool available = true) : IClaudeCli
     }
 }
 
-/// <summary>A temp folder with a Datgly home, a fake datgly.exe and project folders.</summary>
+/// <summary>A temp folder, with a space in its path, holding a Datgly home, a fake datgly.exe (datgly on Linux) and project folders.</summary>
 public sealed class InstallSandbox : IDisposable
 {
     public InstallSandbox()
     {
-        Root = Path.Combine(Path.GetTempPath(), "datgly-install", Guid.NewGuid().ToString("N")[..8]);
+        Root = Path.Combine(Path.GetTempPath(), "datgly install", Guid.NewGuid().ToString("N")[..8]);
         Directory.CreateDirectory(Root);
         Paths = new DatglyPaths(Path.Combine(Root, "home", ".datgly"));
-        Exe = Path.Combine(Root, "download", "datgly.exe");
+        Exe = Path.Combine(Root, "download", Settings.ExeName);
         Directory.CreateDirectory(Path.GetDirectoryName(Exe)!);
         File.WriteAllText(Exe, "not a program, version 1");
     }
@@ -74,8 +74,8 @@ public sealed class InstallSandbox : IDisposable
     public string Output { get; private set; } = "";
     public string Version { get; set; } = "1.0.0";
 
-    /// <summary>Where install copies the fake .exe of this version.</summary>
-    public string InstalledExe => Path.Combine(Paths.Bin, Version, "datgly.exe");
+    /// <summary>Where install copies the fake program of this version.</summary>
+    public string InstalledExe => Path.Combine(Paths.Bin, Version, Settings.ExeName);
 
     public string Folder(string name, bool git = false)
     {

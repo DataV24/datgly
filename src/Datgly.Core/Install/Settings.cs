@@ -8,7 +8,10 @@ namespace Datgly.Core.Install;
 public static class Settings
 {
     public const string ServerName = "datgly";
-    public const string ExeName = "datgly.exe";
+    public const string WindowsExeName = "datgly.exe";
+    public const string UnixExeName = "datgly";
+    /// <summary>The name of the program on this system: datgly.exe on Windows, datgly on Linux.</summary>
+    public static string ExeName => OperatingSystem.IsWindows() ? WindowsExeName : UnixExeName;
     public const string LegacyServerName = "attempts";
     public const string LegacyExeName = "AttemptMemory.Server.exe";
     public static readonly string[] HookEvents = ["UserPromptSubmit", "PostToolUseFailure", "Stop"];
@@ -46,8 +49,14 @@ public static class Settings
         catch (InstallException) { return false; }
     }
 
-    public static bool IsDatglyExe(string? command) =>
-        command is not null && Path.GetFileName(command.Trim('"')).Equals(ExeName, StringComparison.OrdinalIgnoreCase);
+    /// <summary>True if the file name of the command is exactly datgly.exe or datgly, whatever the system.</summary>
+    public static bool IsDatglyCommand(string? command)
+    {
+        if (command is null) return false;
+        var path = command.Trim('"');
+        var name = path[(path.LastIndexOfAny(['/', '\\']) + 1)..];
+        return PathComparison.Same(name, WindowsExeName) || PathComparison.Same(name, UnixExeName);
+    }
 
     public static bool IsLegacyExe(string? command) =>
         command is not null && command.Trim('"').EndsWith(LegacyExeName, StringComparison.OrdinalIgnoreCase);
@@ -59,7 +68,7 @@ public static class Settings
         hook?["args"] is JsonArray a ? a.Select(x => x is JsonValue v && v.TryGetValue<string>(out var s) ? s : "").ToList() : [];
 
     public static bool IsOurHook(JsonNode? hook) =>
-        IsDatglyExe(CommandOf(hook)) && ArgsOf(hook).FirstOrDefault() == "hook";
+        IsDatglyCommand(CommandOf(hook)) && ArgsOf(hook).FirstOrDefault() == "hook";
 
     public static bool IsLegacyHook(JsonNode? hook) =>
         IsLegacyExe(CommandOf(hook)) && ArgsOf(hook).Contains("--hook");
@@ -172,7 +181,7 @@ public static class Settings
 
     public static bool RemoveMcpJsonServer(JsonObject mcp)
     {
-        if (mcp["mcpServers"] is not JsonObject servers || !IsDatglyExe(McpJsonCommand(mcp))) return false;
+        if (mcp["mcpServers"] is not JsonObject servers || !IsDatglyCommand(McpJsonCommand(mcp))) return false;
         servers.Remove(ServerName);
         if (servers.Count == 0) mcp.Remove("mcpServers");
         return true;

@@ -3,7 +3,7 @@ using System.Text.Json.Serialization;
 
 namespace Datgly.Core.Install;
 
-/// <summary>Where Datgly keeps its own files: %USERPROFILE%\.datgly\, or DATGLY_HOME if it is set.</summary>
+/// <summary>Where Datgly keeps its own files: .datgly in the user's home folder, or DATGLY_HOME if it is set.</summary>
 public sealed record DatglyPaths(string Home)
 {
     public const string HomeVariable = "DATGLY_HOME";
@@ -81,7 +81,7 @@ public static class ProjectList
     }
 
     public static ProjectEntry? Find(IEnumerable<ProjectEntry> entries, string path) =>
-        entries.FirstOrDefault(e => string.Equals(e.Path, path, StringComparison.OrdinalIgnoreCase));
+        entries.FirstOrDefault(e => PathComparison.Same(e.Path, path));
 }
 
 /// <summary>A problem found before changing anything, or one that stops install or uninstall.</summary>
