@@ -35,13 +35,16 @@ tres respuestas cortas sobre tu experiencia. Nada más.
 - Una computadora con Windows 10 u 11. Por ahora no funciona en Mac ni en
   Linux.
 - Un plan de pago de Claude que incluya Claude Code, como Pro o superior.
-- Claude Code instalado. Para instalarlo, abre PowerShell y pega:
+- Claude Code, de una de estas dos formas:
+  - En la terminal. Para instalarlo, abre PowerShell y pega:
 
-  ```powershell
-  irm https://claude.ai/install.ps1 | iex
-  ```
+    ```powershell
+    irm https://claude.ai/install.ps1 | iex
+    ```
 
-  También puedes usar la pestaña Code de la app de escritorio de Claude.
+  - En la app de escritorio de Claude, en la pestaña Code. No necesitas
+    instalar nada más: Datgly se instala igual, con un solo comando en
+    PowerShell, y después ya no usas la terminal.
 - Una carpeta donde programes con Claude Code: un proyecto tuyo o el
   proyecto de práctica que te puede pasar quien te invitó.
 - Git, recomendado pero no obligatorio. Sin git, las notas no guardan
@@ -81,12 +84,24 @@ Code en esa carpeta, como ya lo haces.
    "No se cambió nada", lee el mensaje: explica qué falta. Si no lo
    entiendes, cópialo y mándaselo a quien te invitó.
 
-   Si solo usas la app de escritorio de Claude, Datgly guarda su
-   configuración en un archivo .mcp.json de tu proyecto. La primera vez
-   que abras Claude Code ahí, puede preguntarte si apruebas el servidor
-   "datgly": apruébalo.
+   Si solo usas la app de escritorio, es normal que diga "No encontré
+   claude en el PATH, así que el servidor MCP 'datgly' quedó en
+   ...\.mcp.json". Eso no es un error: Datgly guarda su configuración en
+   un archivo .mcp.json dentro de tu proyecto, y la app la lee de ahí.
 6. Abre una sesión nueva de Claude Code en esa carpeta. Si ya tenías una
-   abierta, ciérrala primero.
+   abierta ahí, ciérrala primero, porque Datgly solo se carga al empezar
+   una sesión.
+   - En la terminal: abre PowerShell en la carpeta de tu proyecto (como
+     en el paso 4, pero en esa carpeta) y escribe `claude`.
+   - En la app de escritorio: abre la pestaña Code. Junto al cuadro donde
+     escribes está el selector de carpeta: haz clic, elige "Open a
+     folder" (o la carpeta, si ya aparece en las recientes) y selecciona
+     la carpeta de tu proyecto. Escribe tu pedido y presiona Enter para
+     empezar la sesión.
+
+   La primera vez, Claude Code puede preguntarte si confías en la
+   carpeta o si apruebas el servidor "datgly". Acepta las dos cosas: es
+   el programa que acabas de instalar.
 7. Compruébalo. Pídele a Claude Code:
 
    ```
@@ -95,9 +110,14 @@ Code en esa carpeta, como ya lo haces.
 
    Si responde "0 attempts.", Datgly está funcionando: todavía no hay
    notas, así que es lo normal. Si Claude dice que no tiene esa
-   herramienta, cierra Claude Code por completo, vuelve a abrirlo y
-   repite este paso. Si sigue sin funcionar, escribe /mcp en Claude Code
-   y mándale a quien te invitó lo que aparece junto a "datgly".
+   herramienta:
+   - Revisa que la sesión esté abierta en la carpeta de tu proyecto, no
+     en otra.
+   - Cierra Claude Code por completo (la terminal o la app entera), vuelve a abrirlo,
+     empieza una sesión nueva en esa carpeta y repite este paso.
+   - Si sigue sin funcionar, mándale a quien te invitó el texto completo
+     que te mostró el comando install. Si usas la terminal, escribe
+     también /mcp y copia lo que aparece junto a "datgly".
 
 ## Cómo funciona
 
