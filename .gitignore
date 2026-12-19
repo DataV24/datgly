@@ -6,3 +6,4 @@ TestResults/
 publish/
 .attempts/
 .claude/settings.local.json
+.mcp.json
