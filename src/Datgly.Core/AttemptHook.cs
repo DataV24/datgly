@@ -66,17 +66,32 @@ public sealed partial class AttemptHook
     {
         try
         {
-            var read = Task.Run(() =>
+            // A thread of its own, not the thread pool: when the pool is busy (many tests at once on a slow
+            // machine) a pool task may not even start within the timeout, and the input is lost.
+            string? json = null;
+            Exception? readError = null;
+            var reader = new Thread(() =>
             {
-                using var reader = new StreamReader(input, new UTF8Encoding(false));
-                return reader.ReadToEnd();
-            });
-            if (!read.Wait(ReadTimeout))
+                try
+                {
+                    using var streamReader = new StreamReader(input, new UTF8Encoding(false));
+                    json = streamReader.ReadToEnd();
+                }
+                catch (Exception ex)
+                {
+                    readError = ex;
+                }
+            })
+            { IsBackground = true, Name = "datgly hook stdin" };
+            reader.Start();
+            if (!reader.Join(ReadTimeout))
             {
                 warnings.WriteLine("datgly hook: no input within 1.5 seconds; ignored.");
                 return 0;
             }
-            var answer = new AttemptHook(projectRoot, warnings).Handle(read.Result);
+            if (readError is not null)
+                throw readError;
+            var answer = new AttemptHook(projectRoot, warnings).Handle(json);
             if (answer is not null)
             {
                 output.Write(answer);

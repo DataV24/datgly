@@ -6,6 +6,14 @@ using Datgly.Core;
 
 namespace Datgly.Tests;
 
+/// <summary>
+/// Runs alone, after the parallel tests: on a 2-core CI runner the other tests would also be measured
+/// by the 2-second limit below and would starve the hook's threads. The limit itself stays as it is.
+/// </summary>
+[CollectionDefinition(nameof(AttemptHookTests), DisableParallelization = true)]
+public sealed class AttemptHookCollection;
+
+[Collection(nameof(AttemptHookTests))]
 public class AttemptHookTests
 {
     private const string Sqlite = "Microsoft.EntityFrameworkCore.Sqlite";
@@ -36,10 +44,10 @@ public class AttemptHookTests
     private static string Stop(string session, bool active = false) =>
         new JsonObject { ["session_id"] = session, ["hook_event_name"] = "Stop", ["stop_hook_active"] = active }.ToJsonString();
 
-    private static (int Code, string Stdout) RunProcessLike(string root, string input)
+    private static (int Code, string Stdout) RunProcessLike(string root, string input, TextWriter? warnings = null)
     {
         var stdout = new StringWriter();
-        var code = AttemptHook.Run(root, new MemoryStream(Encoding.UTF8.GetBytes(input)), stdout, TextWriter.Null);
+        var code = AttemptHook.Run(root, new MemoryStream(Encoding.UTF8.GetBytes(input)), stdout, warnings ?? TextWriter.Null);
         return (code, stdout.ToString());
     }
 
@@ -201,14 +209,15 @@ public class AttemptHookTests
             });
         }
 
+        var warnings = new StringWriter();
         var watch = Stopwatch.StartNew();
-        var (code, stdout) = RunProcessLike(p.Root, Failure("s1", BuildError));
-        var (stopCode, _) = RunProcessLike(p.Root, Stop("s1"));
+        var (code, stdout) = RunProcessLike(p.Root, Failure("s1", BuildError), warnings);
+        var (stopCode, _) = RunProcessLike(p.Root, Stop("s1"), warnings);
         watch.Stop();
 
         Assert.Equal(0, code);
         Assert.Equal(0, stopCode);
-        Assert.Contains(AttemptHook.ContextHeader, stdout);
+        Assert.True(stdout.Contains(AttemptHook.ContextHeader, StringComparison.Ordinal), $"no context; the hook said: {warnings}");
         Assert.True(watch.Elapsed < TimeSpan.FromSeconds(2), $"took {watch.Elapsed.TotalMilliseconds} ms");
     }
 
