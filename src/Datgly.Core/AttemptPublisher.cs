@@ -52,12 +52,12 @@ public sealed class AttemptPublisher(AttemptStore store, GitRunner git, TextWrit
                 confirmed = true;
             }
 
-            // d) Secret filter again: one bad record stops everything.
+            // d) Secret filter again, stricter (entropy too): one bad record stops everything.
             foreach (var r in pending)
             {
                 try
                 {
-                    SecretFilter.Check(r);
+                    SecretFilter.CheckForPublish(r);
                 }
                 catch (AttemptValidationException ex)
                 {

@@ -85,4 +85,21 @@ public class WarningStatsTests
             AttemptReport.Stats(store.LoadAll(), usage));
         Assert.Contains("records shown more than once: 1", AttemptReport.Stats(store.LoadAll(), usage));
     }
+
+    [Fact]
+    public void Unwarned_CountsEachSignatureOncePerSession_AndWhetherItCameBack()
+    {
+        List<UsageEntry> usage =
+        [
+            Failure(0, "s1", "sigA"),                         // no warning before: counts
+            Failure(1, "s1", "sigA"),                         // came back
+            Failure(2, "s1", "sigB"),                         // counts, never came back
+            Shown(3, "s2", ("x", "sigC")),
+            Failure(4, "s2", "sigC"),                         // warned before: not in the baseline
+            Failure(5, "s2", "sigA"),                         // other session: counts again
+            new(T0.AddMinutes(6), AttemptHook.FailureTool, "q", 1, 11, true, "s3", "sigD"), // found something: not in the baseline
+        ];
+
+        Assert.Equal(new AttemptReport.UnwarnedCounts(Total: 3, RepeatedLater: 1), AttemptReport.Unwarned(usage));
+    }
 }

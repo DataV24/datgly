@@ -9,6 +9,12 @@ public sealed class AttemptSearch(AttemptStore store)
     public const int MaxLines = 3;
     public const int MaxLineLength = 300;
     public const int FileBonus = 2;
+
+    /// <summary>
+    /// Shared keywords / sqrt(query keywords x record keywords). Without it a long prompt (a pasted log, a report,
+    /// a long instruction) shares 2 words with almost every record. Short related queries score 0.3 to 0.5.
+    /// </summary>
+    public const double MinSimilarity = 0.2;
     public const string NoResults = "0 attempts.";
     public const string ApplyWorked = "Apply the WORKED fix directly; do not reproduce the failure first.";
     public const string TryWorked = "Try the WORKED fix first; do not reproduce the failure.";
@@ -64,17 +70,30 @@ public sealed class AttemptSearch(AttemptStore store)
         if (visible.Count == 0)
             return none;
 
-        // a) Same error signature.
-        var signature = string.IsNullOrWhiteSpace(error) ? null : ErrorSignature.Create(error);
-        var bySignature = signature is null
-            ? new HashSet<string>()
-            : visible.Where(r => r.Record.ErrorSignature == signature).Select(r => r.Record.Id).ToHashSet();
-
-        // b) Keyword overlap with Goal, Attempt and Cause, plus a bonus when the text names one of the record's Files.
+        // b) Keyword overlap with Goal, Attempt and Cause (at least 2 words, or 1 for a one-word query, and a minimum
+        //    similarity), plus a bonus when the text names one of the record's Files.
         var queryText = task + " " + (error is null ? "" : ErrorSignature.StripLocations(error));
         var query = TextNormalizer.Keywords(queryText);
         var minimum = query.Count == 1 ? 1 : 2;
         var mentioned = FileNames.Mentioned(task + "\n" + error);
+
+        // a) Same error signature. A generic one (codes only, e.g. CS1002) also needs a word in common or a named file,
+        //    codes not counted: otherwise any unrelated error with that code would show first.
+        var fingerprint = string.IsNullOrWhiteSpace(error) ? null : ErrorSignature.Analyze(error);
+        var bySignature = fingerprint is null
+            ? new HashSet<string>()
+            : visible.Where(r => r.Record.ErrorSignature == fingerprint.Signature).Select(r => r.Record.Id).ToHashSet();
+        if (fingerprint is { IsGeneric: true } && bySignature.Count > 0)
+        {
+            var plainQuery = TextNormalizer.Keywords(ErrorSignature.StripCodes(queryText));
+            bySignature.RemoveWhere(id =>
+            {
+                var r = byId[id].Record;
+                var words = TextNormalizer.Keywords(ErrorSignature.StripCodes($"{r.Goal} {r.Attempt} {r.Cause}"));
+                var fileMatch = mentioned.Count > 0 && r.Files.Any(f => mentioned.Contains(FileNames.Stem(f)));
+                return !fileMatch && !plainQuery.Overlaps(words);
+            });
+        }
 
         var scores = new Dictionary<string, int>();
         foreach (var sr in visible)
@@ -82,9 +101,11 @@ public sealed class AttemptSearch(AttemptStore store)
             var r = sr.Record;
             var words = TextNormalizer.Keywords($"{r.Goal} {r.Attempt} {r.Cause}");
             var keywordScore = query.Count == 0 ? 0 : query.Count(words.Contains);
+            var keywordMatch = keywordScore >= minimum
+                && keywordScore / Math.Sqrt((double)query.Count * words.Count) >= MinSimilarity;
             var fileMatch = mentioned.Count > 0 && r.Files.Any(f => mentioned.Contains(FileNames.Stem(f)));
-            if (keywordScore >= minimum || fileMatch)
-                scores[r.Id] = (keywordScore >= minimum ? keywordScore : 0) + (fileMatch ? FileBonus : 0);
+            if (keywordMatch || fileMatch)
+                scores[r.Id] = (keywordMatch ? keywordScore : 0) + (fileMatch ? FileBonus : 0);
         }
 
         // c) Keep the best score and one less.

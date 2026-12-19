@@ -59,6 +59,7 @@ public static class AttemptReport
             $"hook failures seen: {failures.Count} (with results: {failures.Count(f => f.Results > 0)})",
             $"stop reminders: {reminders.Count} (followed by log_attempt: {answered})",
             WarningLine(usage),
+            UnwarnedLine(usage),
             $"records shown more than once: {ShownMoreThanOnce(usage)}");
     }
 
@@ -97,6 +98,46 @@ public static class AttemptReport
     {
         var w = Warnings(usage);
         return $"hook warnings: {w.Total} (did not prevent the failure: {w.FailedAgain}, no repeat: {w.NoRepeat}, no signal: {w.NoSignal})";
+    }
+
+    public sealed record UnwarnedCounts(int Total, int RepeatedLater);
+
+    /// <summary>
+    /// The baseline for "no repeat": most errors do not come back anyway. Each error signature counts once per
+    /// session, at its first shell failure that found nothing and came after no warning with that signature. It
+    /// repeated if a later shell failure in the same session has the same signature.
+    /// </summary>
+    public static UnwarnedCounts Unwarned(IReadOnlyList<UsageEntry> usage)
+    {
+        var ordered = usage.OrderBy(u => u.Time).ToList();
+        var warned = new HashSet<(string Session, string Signature)>();
+        var firstUnwarned = new Dictionary<(string Session, string Signature), DateTimeOffset>();
+        var failures = new List<(string Session, string Signature, DateTimeOffset Time)>();
+
+        foreach (var u in ordered)
+        {
+            var session = u.Session ?? "";
+            foreach (var s in u.Shown ?? [])
+                if (s.Signature is not null)
+                    warned.Add((session, s.Signature));
+
+            if (u.Tool != AttemptHook.FailureTool || u.Signature is null)
+                continue;
+            var key = (session, u.Signature);
+            failures.Add((session, u.Signature, u.Time));
+            if (u.Results == 0 && !warned.Contains(key))
+                firstUnwarned.TryAdd(key, u.Time);
+        }
+
+        var repeated = firstUnwarned.Count(kv =>
+            failures.Any(f => f.Session == kv.Key.Session && f.Signature == kv.Key.Signature && f.Time > kv.Value));
+        return new UnwarnedCounts(firstUnwarned.Count, repeated);
+    }
+
+    private static string UnwarnedLine(IReadOnlyList<UsageEntry> usage)
+    {
+        var u = Unwarned(usage);
+        return $"failures without warning: {u.Total} (repeated later: {u.RepeatedLater})";
     }
 
     /// <summary>Records that hooks showed in more than one hook call.</summary>

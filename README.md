@@ -138,7 +138,7 @@ Sessions that are still open keep their version; a new session loads the new one
 
 Without arguments, or with an unknown one, it prints the help and exits with 1.
 
-`stats` starts with the version of Datgly. It also says whether the hooks' warnings help. Each record a hook showed in a session counts once: `did not prevent the failure` if a command in the same session later failed with the record's error signature, `no repeat` if it did not (a session still open counts here until then), and `no signal` if the record has no signature. It also counts the records shown more than once.
+`stats` starts with the version of Datgly. It also says whether the hooks' warnings help. Each record a hook showed in a session counts once: `did not prevent the failure` if a command in the same session later failed with the record's error signature, `no repeat` if it did not (a session still open counts here until then), and `no signal` if the record has no signature. For comparison, `failures without warning` counts the shell failures that got no warning (each signature once per session) and how many of them came back later in the same session anyway. It also counts the records shown more than once.
 
 ## Build from source
 

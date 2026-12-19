@@ -130,4 +130,39 @@ public class AttemptSearchTests
         var result = AttemptSearch.Find(SqliteData(), "product list query index", null, Env904);
         Assert.Matches(@"^\[[0-9a-f]{8}\] WORKED x1 \| VALID \| Add index on Products.CategoryId \| cause: .+ \| goal: Speed up product list query \| Try the WORKED fix first; do not reproduce the failure\.$", result);
     }
+
+    [Fact]
+    public void UnrelatedCs0246_DoesNotShowTheOtherRecord()
+    {
+        const string logged = @"C:\repo\Data\Db.cs(3,7): error CS0246: The type or namespace name 'SqliteConnection' could not be found";
+        const string now = @"C:\repo\ViewModels\Main.cs(9,30): error CS0246: The type or namespace name 'ObservableObject' could not be found";
+        var record = Rec("Build the data layer", "Add package Microsoft.Data.Sqlite", AttemptOutcome.Worked, "Package was missing",
+            signature: ErrorSignature.Create(logged));
+
+        Assert.Equal(AttemptSearch.NoResults, AttemptSearch.Find([record], null, now, Env904));
+        Assert.StartsWith($"[{record.ShortId}] WORKED", AttemptSearch.Find([record], null, logged, Env904));
+    }
+
+    [Fact]
+    public void GenericSignature_NeedsAWordInCommon()
+    {
+        const string error = "Program.cs(4,10): error CS1002: ; expected";
+        var unrelated = Rec("Render the invoice", "Close the switch expression in InvoiceView", AttemptOutcome.Worked, "Missing semicolon after a lambda",
+            signature: ErrorSignature.Create("Views/InvoiceView.cs(88,2): error CS1002: ; expected"));
+        Assert.Equal(AttemptSearch.NoResults, AttemptSearch.Find([unrelated], null, error, Env904));
+
+        var related = unrelated with { Id = Guid.CreateVersion7().ToString("N"), Files = ["src/Program.cs"] };
+        Assert.Contains(related.ShortId, AttemptSearch.Find([related], null, error, Env904));
+    }
+
+    [Fact]
+    public void LongPrompt_SharingAFewWords_DoesNotMatch()
+    {
+        // A long status report that happens to mention "database" and "migrations" among many other words.
+        var filler = string.Join(' ', Enumerable.Range(0, 120).Select(i => $"w{i:000}filler"));
+        var prompt = "Weekly report: the database migrations job ran fine. " + filler;
+
+        Assert.Equal(AttemptSearch.NoResults, AttemptSearch.Find(SqliteData(), prompt, null, Env904));
+        Assert.NotEqual(AttemptSearch.NoResults, AttemptSearch.Find(SqliteData(), "database locked during migrations", null, Env904));
+    }
 }

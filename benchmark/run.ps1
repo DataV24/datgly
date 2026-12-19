@@ -74,6 +74,11 @@ function Write-Text([string]$path, [string]$text) {
     [IO.File]::WriteAllText($path, $text, $utf8)
 }
 
+# What datgly install writes: .attempts\config.json with the records' language.
+function Set-ProjectLanguage([string]$directory, [string]$language) {
+    Write-Text (Join-Path $directory '.attempts\config.json') "{`n  `"language`": `"$language`"`n}`n"
+}
+
 function Copy-Traplab([string]$to, [int]$n) {
     Copy-Item $source $to -Recurse
     Get-ChildItem $to -Recurse -Directory -Include bin, obj | Remove-Item -Recurse -Force

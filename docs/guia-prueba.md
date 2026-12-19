@@ -17,9 +17,8 @@ en la app.
 
 ## Qué queremos averiguar
 
-En pruebas pequeñas que armamos a propósito, Datgly ayudó. Ahora
-queremos saber si también ayuda en el trabajo real de personas
-distintas, o si a veces estorba.
+Queremos saber si Datgly ayuda, estorba o da igual en el trabajo real
+de personas distintas. Cualquiera de las tres respuestas nos sirve.
 
 Durante la prueba, Datgly cuenta solo en tu computadora:
 - cuántas veces le mostró una nota a Claude
@@ -153,12 +152,11 @@ cuando cambian las versiones.
 ## Durante la prueba
 
 Durante una o dos semanas, usa Claude Code en ese proyecto como siempre.
-No tienes que hacer nada especial. Si Claude menciona una nota de Datgly,
-fíjate si te ayudó o si te estorbó.
+No tienes que hacer nada especial. Cuando Claude use una nota de Datgly,
+te lo dirá en una frase. Fíjate si esa nota te ayudó, te estorbó o dio
+igual.
 
-En cuanto al costo, en nuestras pruebas Datgly gastó más o menos lo mismo
-que trabajar sin él, y en los problemas difíciles ahorró. Usa tu plan de
-Claude como cualquier otra sesión.
+Usa tu plan de Claude como en cualquier otra sesión.
 
 Anota la fecha en que instalaste Datgly: te la vamos a preguntar al
 final.
@@ -201,6 +199,7 @@ Al terminar:
    hook failures seen: 12 (with results: 2)
    stop reminders: 2 (followed by log_attempt: 1)
    hook warnings: 5 (did not prevent the failure: 1, no repeat: 4, no signal: 0)
+   failures without warning: 8 (repeated later: 3)
    records shown more than once: 1
    remote records: 0
    last fetch: never

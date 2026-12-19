@@ -140,6 +140,7 @@ public class DatglyCommandLineTests
             "hook prompts seen: 0 (with results: 0)\nhook failures seen: 2 (with results: 1)",
             "stop reminders: 2 (followed by log_attempt: 1)",
             "hook warnings: 0 (did not prevent the failure: 0, no repeat: 0, no signal: 0)",
+            "failures without warning: 0 (repeated later: 0)",
             "records shown more than once: 0",
             "remote records: 0",
             "last fetch: never");
@@ -160,6 +161,7 @@ public class DatglyCommandLineTests
             "hook prompts seen: 0 (with results: 0)\nhook failures seen: 0 (with results: 0)",
             "stop reminders: 0 (followed by log_attempt: 0)",
             "hook warnings: 0 (did not prevent the failure: 0, no repeat: 0, no signal: 0)",
+            "failures without warning: 0 (repeated later: 0)",
             "records shown more than once: 0",
             "remote records: 0",
             "last fetch: never"), Run(p.Root, "stats").ReplaceLineEndings("\n"));

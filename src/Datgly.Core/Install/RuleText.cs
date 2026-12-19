@@ -26,6 +26,15 @@ public static class RuleText
         "list, load them with tool search by name.",
     ];
 
+    /// <summary>
+    /// During the user test: hook lines reach Claude but not the screen, so testers could not tell whether a note
+    /// helped. Remove after the test.
+    /// </summary>
+    public static readonly string[] TrialRule =
+    [
+        "When you use a line from Datgly, tell the user in one short sentence.",
+    ];
+
     private static readonly Dictionary<string, string> LanguageNames = new()
     {
         ["de"] = "German", ["en"] = "English", ["es"] = "Spanish", ["fr"] = "French", ["it"] = "Italian", ["pt"] = "Portuguese",
@@ -109,7 +118,7 @@ public static class RuleText
         var block = FindBlock(text, Start, End);
         var outside = block.Success ? text.Remove(block.Index, block.Length) : text;
         var byHand = ruleElsewhere || HasRule(outside);
-        var lines = byHand ? LanguageRule(language) : [.. Rule, .. LanguageRule(language)];
+        string[] lines = byHand ? [.. LanguageRule(language), .. TrialRule] : [.. Rule, .. LanguageRule(language), .. TrialRule];
         var add = string.Join(eol, [Start, .. lines, End]);
         if (block.Success)
         {
