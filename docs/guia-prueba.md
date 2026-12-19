@@ -32,9 +32,6 @@ tres respuestas cortas sobre tu experiencia. Nada más.
 
 ## Qué necesitas
 
-- Una cuenta de GitHub. Es gratis: si no tienes una, créala en
-  https://github.com/signup. Pásale tu nombre de usuario a quien te
-  invitó, para que te dé acceso.
 - Una computadora con Windows 10 u 11. Por ahora no funciona en Mac ni en
   Linux.
 - Un plan de pago de Claude que incluya Claude Code, como Pro o superior.
@@ -53,29 +50,9 @@ tres respuestas cortas sobre tu experiencia. Nada más.
 No necesitas saber programar a fondo: basta con pedirle cosas a Claude
 Code en esa carpeta, como ya lo haces.
 
-## Entrar al repositorio
-
-Datgly está en un repositorio privado de GitHub: solo lo pueden ver las
-personas invitadas. Antes de descargarlo tienes que aceptar la
-invitación.
-
-1. Busca la invitación. GitHub te manda un correo con el asunto
-   "invited you to collaborate" en el correo de tu cuenta de GitHub. Si
-   no lo encuentras, revisa la carpeta de spam, o entra directo a
-   https://github.com/DataV24/datgly/invitations con tu cuenta abierta.
-2. Acéptala. Presiona el botón "Accept invitation". La invitación vence
-   a los 7 días: si ya venció, pídele a quien te invitó que te mande otra.
-3. Comprueba que entraste. Abre https://github.com/DataV24/datgly. Si
-   ves los archivos del proyecto, ya tienes acceso. Si ves "404" o "Page
-   not found", es que no iniciaste sesión en GitHub en ese navegador o
-   todavía no aceptaste la invitación.
-
-Por ser privado, todos los enlaces de esta guía a GitHub solo funcionan
-con tu sesión de GitHub abierta.
-
 ## Instalarlo
 
-1. Descarga Datgly. Con tu sesión de GitHub abierta, entra a
+1. Descarga Datgly. Entra a
    https://github.com/DataV24/datgly/releases/latest. En la sección
    Assets, baja datgly.exe (el archivo datgly.exe.sha256 no lo necesitas).
    Si el navegador dice que el archivo no se descarga con frecuencia,
