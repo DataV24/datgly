@@ -171,7 +171,7 @@ Al terminar:
    más o menos así (tus números serán otros):
 
    ```
-   Datgly 0.2.0
+   Datgly 0.2.1
    records: 3 (worked 2, partial 0, failed 1)
    find_attempts calls: 4 (with results: 1)
    log_attempt calls: 3
