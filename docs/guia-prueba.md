@@ -45,8 +45,8 @@ tres respuestas cortas sobre tu experiencia. Nada más.
   - En la app de escritorio de Claude, en la pestaña Code. No necesitas
     instalar nada más: Datgly se instala igual, con un solo comando en
     PowerShell, y después ya no usas la terminal.
-- Una carpeta donde programes con Claude Code: un proyecto tuyo o el
-  proyecto de práctica que te puede pasar quien te invitó.
+- Una carpeta donde programes con Claude Code: un proyecto tuyo en el
+  que vayas a trabajar estas semanas.
 - Git, recomendado pero no obligatorio. Sin git, las notas no guardan
   quién las escribió.
 
@@ -82,7 +82,8 @@ Code en esa carpeta, como ya lo haces.
    Datgly va diciendo qué hizo y termina con una línea que empieza con
    "Listo. Abre una sesión nueva de Claude Code...". Si en cambio dice
    "No se cambió nada", lee el mensaje: explica qué falta. Si no lo
-   entiendes, cópialo y mándaselo a quien te invitó.
+   entiendes, cópialo y pégalo en el formulario de la prueba (ver
+   [Cómo enviar tus datos](#cómo-enviar-tus-datos)).
 
    Si solo usas la app de escritorio, es normal que diga "No encontré
    claude en el PATH, así que el servidor MCP 'datgly' quedó en
@@ -115,9 +116,9 @@ Code en esa carpeta, como ya lo haces.
      en otra.
    - Cierra Claude Code por completo (la terminal o la app entera), vuelve a abrirlo,
      empieza una sesión nueva en esa carpeta y repite este paso.
-   - Si sigue sin funcionar, mándale a quien te invitó el texto completo
-     que te mostró el comando install. Si usas la terminal, escribe
-     también /mcp y copia lo que aparece junto a "datgly".
+   - Si sigue sin funcionar, pega en el formulario de la prueba el texto
+     completo que te mostró el comando install. Si usas la terminal,
+     escribe también /mcp y copia lo que aparece junto a "datgly".
 
 ## Cómo funciona
 
@@ -149,7 +150,7 @@ poetry.lock, Pipfile.lock o requirements.txt con versiones fijas), Rust
 no tiene esos archivos, Datgly funciona igual, solo que no puede avisar
 cuando cambian las versiones.
 
-## Durante la prueba y al terminar
+## Durante la prueba
 
 Durante una o dos semanas, usa Claude Code en ese proyecto como siempre.
 No tienes que hacer nada especial. Si Claude menciona una nota de Datgly,
@@ -158,6 +159,25 @@ fíjate si te ayudó o si te estorbó.
 En cuanto al costo, en nuestras pruebas Datgly gastó más o menos lo mismo
 que trabajar sin él, y en los problemas difíciles ahorró. Usa tu plan de
 Claude como cualquier otra sesión.
+
+Anota la fecha en que instalaste Datgly: te la vamos a preguntar al
+final.
+
+## Dónde quedan los datos
+
+Todo lo que Datgly cuenta se queda en tu computadora, dentro de la
+carpeta .attempts de tu proyecto:
+- .attempts\records: las notas que escribió Claude, un archivo por nota.
+- .attempts\usage.jsonl: una línea por cada vez que Datgly buscó o
+  guardó una nota.
+- .attempts\session-failures.jsonl y .attempts\session-reminders.jsonl:
+  los errores que vio y los recordatorios que le dio a Claude.
+
+No tienes que abrir ni enviar esos archivos. Pueden incluir partes de
+tus pedidos y nombres de tus archivos. El comando stats los lee y te
+muestra solo los totales, que es lo único que necesitamos.
+
+## Cómo enviar tus datos
 
 Al terminar:
 1. Abre PowerShell en C:\datgly, como en la instalación, y pega este
@@ -188,23 +208,22 @@ Al terminar:
 
    Si dice "records: 0" y "hook prompts seen: 0", revisa que pusiste la
    ruta correcta del proyecto.
-3. Envíale a quien te invitó, por el medio que te haya indicado (correo
-   o mensaje), un solo mensaje con:
-   - el texto completo de stats, pegado tal cual;
-   - en qué lenguaje está tu proyecto (por ejemplo C#, JavaScript o
-     Python);
-   - tus respuestas a estas tres preguntas:
-     - ¿Alguna nota de Datgly te ayudó? ¿En qué?
-     - ¿Alguna nota estorbó o estaba equivocada?
-     - ¿Algo falló o fue confuso al instalarlo o al usarlo?
+3. Abre el formulario de la prueba: FORM_URL
 
-   No hace falta que mandes tu código ni la carpeta .attempts.
+   Ahí pegas el texto de stats tal cual y respondes unas preguntas
+   cortas: en qué lenguaje está tu proyecto, cuándo instalaste Datgly, y
+   si alguna nota te ayudó, estorbó o algo falló. Toma unos 5 minutos.
+
+   No envíes tu código ni la carpeta .attempts.
+
+Si algo falla durante la prueba, también puedes usar ese formulario en
+cualquier momento: pega el mensaje de error y cuenta qué pasó.
 
 ## Tu privacidad y cómo quitarlo
 
 Datgly no se conecta a internet y no envía nada a nadie. Lo único que
-compartes es el texto de stats que tú copias, y ese texto solo tiene
-números, no tu código.
+compartes es lo que tú escribes en el formulario: el texto de stats, que
+solo tiene números, y tus respuestas. Nunca tu código.
 
 Al instalarlo, Datgly agrega a tu proyecto la carpeta .attempts con las
 notas, y dos archivos de configuración para Claude Code: CLAUDE.local.md
