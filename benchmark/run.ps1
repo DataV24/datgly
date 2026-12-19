@@ -1,4 +1,4 @@
-﻿# Runs Claude Code on the traplab tasks with and without AttemptMemory and measures each run.
+﻿# Runs Claude Code on the traplab tasks with and without Datgly and measures each run.
 # Per task: 1 seed run (empty memory), then -Runs runs with the seed's records and -Runs without memory, alternated.
 # Stops before going over -TotalBudgetUsd for the whole benchmark.
 # Example: powershell -ExecutionPolicy Bypass -File run.ps1 -Task 1 -DryRun
@@ -12,7 +12,9 @@ param(
     [double]$TotalBudgetUsd = 0,
     [int]$MaxTurns = 30,
     # The prompts are in Spanish, so the records are too.
-    [string]$Language = 'es'
+    [string]$Language = 'es',
+    # datgly.exe to test. Without it, the newest one that datgly install copied to %USERPROFILE%\.datgly\bin.
+    [string]$Datgly
 )
 
 $ErrorActionPreference = 'Stop'
@@ -20,7 +22,7 @@ $ErrorActionPreference = 'Stop'
 $utf8 = New-Object System.Text.UTF8Encoding $false
 [Console]::OutputEncoding = $utf8
 $OutputEncoding = $utf8
-. (Join-Path $PSScriptRoot '..\scripts\common.ps1')   # Get-LatestServer and the usage rule; defines functions only
+$repo = Split-Path -Parent $PSScriptRoot
 
 # A claude started from another Claude Code session must not inherit its settings.
 Get-ChildItem env: | Where-Object { $_.Name -match '^(CLAUDE|MCP_)|^DISABLE_MICROCOMPACT$' -and $_.Name -notmatch '^(CLAUDE_CODE_OAUTH_TOKEN|CLAUDE_CONFIG_DIR)$' } |
@@ -54,9 +56,17 @@ $rawDir = Join-Path $results "raw\$stamp"
 $csvPath = Join-Path $results "$stamp.csv"
 $mdPath = Join-Path $results "$stamp.md"
 
-$server = Get-LatestServer
-if (-not $server) { throw 'No published AttemptMemory server. Run scripts/publish.ps1 first.' }
-$claude = Get-ClaudePath
+$server = $Datgly
+if (-not $server) {
+    $bin = Join-Path $env:USERPROFILE '.datgly\bin'
+    $server = Get-ChildItem $bin -Recurse -Filter datgly.exe -ErrorAction SilentlyContinue | Sort-Object LastWriteTimeUtc | Select-Object -Last 1 -ExpandProperty FullName
+}
+if (-not $server -or -not (Test-Path $server)) { throw 'datgly.exe not found. Pass -Datgly <path>, or run datgly install first.' }
+# The usage rule, as this repository'"'"'s CLAUDE.md has it, and the language line that datgly install writes.
+$rule = [regex]::Match([IO.File]::ReadAllText((Join-Path $repo 'CLAUDE.md')), '- (Lines from Datgly[\s\S]*?by name\.)').Groups[1].Value -replace '\s+', ' '
+if (-not $rule) { throw 'The usage rule was not found in CLAUDE.md.' }
+$languageNames = @{ en = 'English'; es = 'Spanish' }
+$claude = (Get-Command claude -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1).Source
 if (-not $claude) { throw 'claude was not found in PATH.' }
 
 function Write-Text([string]$path, [string]$text) {
@@ -74,7 +84,7 @@ function Copy-Traplab([string]$to, [int]$n) {
 function Get-SettingsJson([string]$mode, [string]$project) {
     $settings = [ordered]@{ autoMemoryEnabled = $false }
     if ($mode -ne 'sin') {
-        $hook = [ordered]@{ type = 'command'; command = $server; args = @('--hook', '--project', $project); timeout = 5 }
+        $hook = [ordered]@{ type = 'command'; command = $server; args = @('hook', '--project', $project); timeout = 5 }
         $settings.hooks = [ordered]@{
             UserPromptSubmit   = @([ordered]@{ hooks = @($hook) })
             PostToolUseFailure = @([ordered]@{ matcher = 'Bash|PowerShell'; hooks = @($hook) })
@@ -86,13 +96,13 @@ function Get-SettingsJson([string]$mode, [string]$project) {
 
 function Get-McpJson([string]$mode, [string]$project) {
     $servers = @{}
-    if ($mode -ne 'sin') { $servers.attempts = [ordered]@{ type = 'stdio'; command = $server; args = @('--project', $project) } }
+    if ($mode -ne 'sin') { $servers.datgly = [ordered]@{ type = 'stdio'; command = $server; args = @('serve', '--project', $project) } }
     return ConvertTo-Json @{ mcpServers = $servers } -Depth 10
 }
 
 function Get-ClaudeArguments([string]$mode, [string]$config, [double]$budget) {
     $allowed = @('Read', 'Glob', 'Grep', 'Edit(./**)', 'Bash(dotnet *)')
-    if ($mode -ne 'sin') { $allowed += 'mcp__attempts__find_attempts', 'mcp__attempts__log_attempt' }
+    if ($mode -ne 'sin') { $allowed += 'mcp__datgly__find_attempts', 'mcp__datgly__log_attempt' }
     return @(
         '-p', '--model', $Model,
         '--output-format', 'stream-json', '--verbose', '--include-hook-events',
@@ -114,7 +124,7 @@ function Read-Stream([string[]]$lines, [string]$trap) {
         $message = $line | ConvertFrom-Json
         if ($message.type -eq 'system') {
             if ($message.subtype -eq 'init') { $data.Init = $message }
-            if ($message.subtype -eq 'hook_response' -and $line.Contains('AttemptMemory found previous attempts')) {
+            if ($message.subtype -eq 'hook_response' -and $line.Contains('Datgly found previous attempts')) {
                 $data.Hints++
                 if ($message.hook_event -eq 'UserPromptSubmit') { $data.PromptHints++ }
             }
@@ -124,8 +134,8 @@ function Read-Stream([string[]]$lines, [string]$trap) {
         foreach ($block in @($message.message.content)) {
             if ($block.type -eq 'tool_use') {
                 if ($block.name -eq 'Bash') { $commands[$block.id] = [string]$block.input.command }
-                if ($block.name -eq 'mcp__attempts__find_attempts') { $data.Find++ }
-                if ($block.name -eq 'mcp__attempts__log_attempt') { $data.Log++ }
+                if ($block.name -eq 'mcp__datgly__find_attempts') { $data.Find++ }
+                if ($block.name -eq 'mcp__datgly__log_attempt') { $data.Log++ }
             }
             elseif ($block.type -eq 'tool_result') {
                 $text = if ($block.content -is [string]) { $block.content } else { (@($block.content) | ForEach-Object { $_.text }) -join "`n" }
@@ -236,7 +246,7 @@ foreach ($n in $Task) {
         Copy-Traplab $project $n
         if ($mode -ne 'sin') {
             # What install.ps1 -Language writes, without registering anything outside this folder.
-            Write-Text (Join-Path $project 'CLAUDE.md') (((@($AmRule) + @(Get-LanguageRule $Language)) -join "`n") + "`n")
+            Write-Text (Join-Path $project 'CLAUDE.md') ($rule + "`nFor Datgly, write goal, attempt, cause and search text in $($languageNames[$Language]).`nNever translate error messages.`n")
             Set-ProjectLanguage $project $Language
         }
         $ErrorActionPreference = 'Continue'

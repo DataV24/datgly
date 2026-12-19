@@ -1,0 +1,9 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/Datgly.Core/Datgly.Core.csproj" />
+    <Project Path="src/Datgly/Datgly.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/Datgly.Tests/Datgly.Tests.csproj" />
+  </Folder>
+</Solution>

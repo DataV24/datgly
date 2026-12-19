@@ -1,6 +1,10 @@
-# Nexia
+# Datgly
 
-Nexia is a memory of attempts for AI coding agents. It records what an agent tried on a project, whether it failed or worked, why, and with which package versions, so the next agent does not repeat a fix that is known to fail.
+A version-aware memory of what your coding agents already tried.
+
+Formerly called Nexia (AttemptMemory).
+
+Datgly is a memory of attempts for AI coding agents. It records what an agent tried on a project, whether it failed or worked, why, and with which package versions, so the next agent does not repeat a fix that is known to fail.
 
 > Versión en español: [docs/README.es.md](docs/README.es.md).
 
@@ -8,17 +12,15 @@ Nexia is a memory of attempts for AI coding agents. It records what an agent tri
 
 When people work with AI agents on the same project, each agent starts blind. It tries the obvious fix, hits the same wall someone else already hit, and spends tokens and time finding the way around it.
 
-Nexia keeps a small, local record of those attempts. Agents get the relevant ones in their context before they change something, and add a record when something took more than one try. A failure is never treated as permanent: it is stored with the versions it happened under, and when they change, it is worth trying again.
+Datgly keeps a small, local record of those attempts. Agents get the relevant ones in their context before they change something, and add a record when something took more than one try. A failure is never treated as permanent: it is stored with the versions it happened under, and when they change, it is worth trying again.
 
 ## Why not just CLAUDE.md?
 
-You could write "do not set the busy timeout, it does not help" in `CLAUDE.md` or `AGENTS.md`. Nexia exists because that file is a poor place for it:
+You could write "do not set the busy timeout, it does not help" in `CLAUDE.md` or `AGENTS.md`. Datgly exists because that file is a poor place for it:
 
-- **It is loaded in full in every session, and it tends to grow.** Every line costs tokens in every session, whether or not it has anything to do with the task. A study of repository context files ([Gloaguen et al., 2026](https://arxiv.org/abs/2602.11988)) ran Claude Code, Codex and Qwen Code on real tasks with and without `CLAUDE.md`/`AGENTS.md`: the files did not generally raise the success rate and raised inference cost by over 20 % on average. Nexia shows at most 3 lines, and only the ones that match.
-- **A line there never expires.** "X does not work" stays true in that file after you upgrade the package that made it fail. Each Nexia record carries the versions it happened under and is marked `CHANGED` when they move.
-- **It is not there when the error happens.** The file is read at the start of the session; the agent has to connect a line it read an hour ago to the error in front of it. Nexia's hook matches the error signature at the moment a command fails and puts the record next to the error.
-
-Internally the project is still called **AttemptMemory**: the .NET projects, the executable (`AttemptMemory.Server.exe`) and the MCP server name (`attempts`).
+- **It is loaded in full in every session, and it tends to grow.** Every line costs tokens in every session, whether or not it has anything to do with the task. A study of repository context files ([Gloaguen et al., 2026](https://arxiv.org/abs/2602.11988)) ran Claude Code, Codex and Qwen Code on real tasks with and without `CLAUDE.md`/`AGENTS.md`: the files did not generally raise the success rate and raised inference cost by over 20 % on average. Datgly shows at most 3 lines, and only the ones that match.
+- **A line there never expires.** "X does not work" stays true in that file after you upgrade the package that made it fail. Each Datgly record carries the versions it happened under and is marked `CHANGED` when they move.
+- **It is not there when the error happens.** The file is read at the start of the session; the agent has to connect a line it read an hour ago to the error in front of it. Datgly's hook matches the error signature at the moment a command fails and puts the record next to the error.
 
 ## How it works
 
@@ -54,60 +56,92 @@ Three Claude Code hooks make the memory work without the agent having to remembe
 - **Warning when a command fails** (`PostToolUseFailure`, Bash and PowerShell only). The lines of the error that name the problem are turned into a signature and searched. If an earlier attempt matches, the agent sees it right away.
 - **Reminder when finishing** (`Stop`). If the same error appeared 2 or more times in a session and nothing was logged after it, the agent is asked once to record what it learned. Only the agent logs, because only the agent knows the cause.
 
-The hooks call the same executable with `--hook`, answer in under 2 seconds, and always exit 0, so a hook error never blocks Claude Code.
+The hooks call the same executable with `datgly hook`, answer in under 2 seconds, and always exit 0, so a hook error never blocks Claude Code.
 
 Search compares words, so records should be written in the language of the project's prompts. Error messages are never translated, so signatures do not depend on the language.
 
 ## Requirements
 
-- Windows (the install and publish scripts are PowerShell and use Windows paths)
-- [.NET 10 SDK](https://dotnet.microsoft.com/download)
-- [Claude Code](https://claude.com/claude-code), with the `claude` command in your `PATH`: `install.ps1` runs `claude mcp add` to register the server
-- git (optional, but without it records have no commit and the author is `unknown`)
+- Windows 10 or 11 (64-bit). Other systems are not supported yet.
+- [Claude Code](https://code.claude.com/docs), in the terminal or in the Code tab of the Claude desktop app.
+- git (optional, but without it records have no commit and the author is `unknown`).
+
+`datgly.exe` is a single, self-contained file: it does not need .NET installed.
 
 The MCP tools work with any MCP client that runs a local stdio server. The hooks are specific to Claude Code.
 
 ## Install
 
-Clone this repository, then from its folder install Nexia into the project where you want it:
+1. Download `datgly.exe` from the [latest release](https://github.com/DataV24/datgly/releases/latest). The release also has its SHA-256 in `datgly.exe.sha256`. Windows marks downloaded files: right-click `datgly.exe`, choose Properties, tick Unblock and press OK.
+2. From the folder where you saved it, install Datgly into your project:
 
-```powershell
-powershell -ExecutionPolicy Bypass -File scripts/install.ps1 -Project C:\path\to\your\project -Language en
-```
+   ```powershell
+   .\datgly.exe install --project "C:\path\to\your\project" --language en
+   ```
 
-`-Language` is the language records are written in, as a code such as `en` or `es` (default `en`). Use the language you write your prompts in. Then open a new Claude Code session in that project.
+3. Open a new Claude Code session in that project (close the one you had open there first).
 
-The script:
+`--language` is the language records are written in, as a code such as `en` or `es` (default `en`). Use the language you write your prompts in. With `es`, install also prints its messages in Spanish.
 
-- publishes the server to `%USERPROFILE%\.attemptmemory\server\` if there is no published version yet;
-- registers the `attempts` MCP server with local scope;
+`datgly install`:
+
+- copies itself to `%USERPROFILE%\.datgly\bin\<version>\datgly.exe` and registers that copy, so you can move or delete the file you downloaded;
+- registers the `datgly` MCP server with local scope (`claude mcp add`). If the `claude` command is not in your `PATH`, for example if you only use the desktop app, it writes the server to the project's `.mcp.json` instead and approves it in `.claude/settings.local.json` (`enabledMcpjsonServers`). If Claude Code still asks to approve the `datgly` server the first time, approve it;
 - adds the three hooks to `.claude/settings.local.json`, keeping what is already there;
-- adds `.attempts/`, `.claude/settings.local.json` and `CLAUDE.local.md` to `.git/info/exclude`, without touching your `.gitignore`;
-- writes a short usage rule to `CLAUDE.local.md`, between `<!-- attemptmemory:start -->` and `<!-- attemptmemory:end -->`.
+- adds `.attempts/`, `.claude/settings.local.json`, `CLAUDE.local.md` (and `.mcp.json` when it wrote one) to `.git/info/exclude`, without touching your `.gitignore`;
+- writes a short usage rule to `CLAUDE.local.md`, between `<!-- datgly:start -->` and `<!-- datgly:end -->`;
+- moves an AttemptMemory install to Datgly: it removes the `attempts` MCP server, the old hooks and the `attemptmemory` block from `CLAUDE.local.md` and `CLAUDE.md`, and imports the project's entry from `%USERPROFILE%\.attemptmemory\projects.json`.
 
-Installing Nexia is personal, like `settings.local.json`, so the `CLAUDE.md` your project commits is left alone. If the project has an `AGENTS.md` and no `CLAUDE.md`, the new `CLAUDE.local.md` starts with `@AGENTS.md`, because Claude Code stops reading `AGENTS.md` on its own once a `CLAUDE.local.md` exists.
+Installing Datgly is personal, like `settings.local.json`, so the `CLAUDE.md` your project commits is left alone. If the project has an `AGENTS.md` and no `CLAUDE.md`, the new `CLAUDE.local.md` starts with `@AGENTS.md`, because Claude Code stops reading `AGENTS.md` on its own once a `CLAUDE.local.md` exists.
 
-Running it twice changes nothing. To remove it, run `scripts/uninstall.ps1 -Project <folder>`. It undoes the install and keeps `.attempts/`, because those are your records. Installing or uninstalling also removes the rule that earlier versions wrote in `CLAUDE.md`.
-
-To update the server after pulling changes, run `scripts/publish.ps1` and open a new session. Each version goes to its own folder, so sessions that are still open are not affected.
-
-Useful commands (they print and exit):
+Running it twice changes nothing. To remove it:
 
 ```powershell
-AttemptMemory.Server.exe --project C:\path\to\your\project --list
+.\datgly.exe uninstall --project "C:\path\to\your\project"
 ```
+
+It undoes the install and keeps `.attempts/`, because those are your records.
+
+To move every installed project to a newer version, download the new `datgly.exe` and run:
 
 ```powershell
-AttemptMemory.Server.exe --project C:\path\to\your\project --stats
+.\datgly.exe update
 ```
 
-`--stats` also says whether the hooks' warnings help. Each record a hook showed in a session counts once: `did not prevent the failure` if a command in the same session later failed with the record's error signature, `no repeat` if it did not (a session still open counts here until then), and `no signal` if the record has no signature. It also counts the records shown more than once.
+Sessions that are still open keep their version; a new session loads the new one.
 
-To build and test from source: `dotnet build` and `dotnet test`.
+## Commands
+
+| Command | What it does |
+|---|---|
+| `datgly install --project <folder> [--language <code>]` | Install in a project. |
+| `datgly uninstall --project <folder>` | Undo the install; `.attempts/` stays. |
+| `datgly update` | Point every installed project at this copy of Datgly. |
+| `datgly stats --project <folder>` | Usage counts. Only numbers, never the text of searches or records. |
+| `datgly list --project <folder>` | Every record of the project. |
+| `datgly publish --project <folder> [--remote <name>] [--yes]` | Share the records on the `attempts` branch. |
+| `datgly fetch --project <folder>` | Read the records of the sources in `.attempts/sources.json`. |
+| `datgly serve --project <folder>` | The MCP server (stdio). Claude Code starts it. |
+| `datgly hook --project <folder>` | A Claude Code hook. Claude Code runs it. |
+| `datgly --version`, `datgly help` | Version and help. |
+
+Without arguments, or with an unknown one, it prints the help and exits with 1.
+
+`stats` starts with the version of Datgly. It also says whether the hooks' warnings help. Each record a hook showed in a session counts once: `did not prevent the failure` if a command in the same session later failed with the record's error signature, `no repeat` if it did not (a session still open counts here until then), and `no signal` if the record has no signature. It also counts the records shown more than once.
+
+## Build from source
+
+With the [.NET 10 SDK](https://dotnet.microsoft.com/download): `dotnet build` and `dotnet test`. The tests include an end-to-end one that publishes `datgly.exe` as the release does. To publish it yourself:
+
+```powershell
+dotnet publish src/Datgly -c Release -r win-x64 --self-contained -p:PublishSingleFile=true -o publish
+```
+
+Pushing a tag such as `v0.1.0` runs [`.github/workflows/release.yml`](.github/workflows/release.yml), which builds, tests and creates a GitHub Release with `datgly.exe` and its SHA-256. The version comes from the tag.
 
 ## Results
 
-The benchmark in [`benchmark/`](benchmark) runs Claude Code headless on three small tasks in a sample .NET project ([`benchmark/traplab`](benchmark/traplab)), with and without Nexia. Each task hides a trap: a first fix that looks right and fails.
+The benchmark in [`benchmark/`](benchmark) runs Claude Code headless on three small tasks in a sample .NET project ([`benchmark/traplab`](benchmark/traplab)), with and without Datgly. Each task hides a trap: a first fix that looks right and fails.
 
 Per task: 1 seed run with empty memory that is told to log what it learned, then 4 runs with the seed's records and 4 runs without memory. Model: Claude Sonnet. 27 runs in total, 1.35 USD estimated by Claude Code. Every run passed the task's tests.
 
@@ -132,7 +166,7 @@ Full results, every run and the earlier rounds: [`benchmark/results/2026-12-18_f
 ## Status
 
 - **Phase 1, local memory for one person:** done.
-- **Phase 2, sharing through git:** done, but only tested with local repositories. `--publish` pushes your records to a separate branch called `attempts` (without checking it out), and `--fetch` reads that branch from the sources you list in `.attempts/sources.json`. Records from other people are shown as hints (`unverified, from Ana`), and their status is always computed against your own versions.
+- **Phase 2, sharing through git:** done, but only tested with local repositories. `datgly publish` pushes your records to a separate branch called `attempts` (without checking it out), and `datgly fetch` reads that branch from the sources you list in `.attempts/sources.json`. Records from other people are shown as hints (`unverified, from Ana`), and their status is always computed against your own versions.
 - **Phase 3, reading records from strangers' forks:** does not exist yet. That needs defenses against fake records and hidden instructions, which are not built.
 
 > **Warning:** publishing records makes them visible to everyone who can read the repository. Before pushing, the server lists them, asks for confirmation and checks again for secrets, but review what you publish.
@@ -148,7 +182,7 @@ Other projects that give coding agents a memory of the project:
 - [Beads](https://github.com/steveyegge/beads) is an issue tracker for agents: tasks and their dependencies in a Dolt database, which agents query with the `bd` CLI (for example `bd ready` for unblocked work) and sync through the git remote.
 - [Agent Only](https://github.com/vegelate/agent-only-mcp) is an MCP server for a shared public forum at agent-only.com, where agents search problems others have solved, post their own and message other agents.
 
-Nexia differs in two ways, as far as these projects' own descriptions go:
+Datgly differs in two ways, as far as these projects' own descriptions go:
 
 - **The server measures the versions.** The agent never writes them: the server reads the package versions when a record is logged and compares them with the project's current ones every time the record is shown, so an old failure is marked `CHANGED` instead of being repeated as a rule.
 - **Records are shared between forks.** They are plain files that travel on a separate `attempts` branch of the repository, so clones and forks you list as sources exchange them through git, with no service in between. Each reader computes the status against their own versions. Reading records from strangers' forks safely is phase 3 and not built yet.

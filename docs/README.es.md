@@ -1,10 +1,12 @@
-# Nexia
+# Datgly
 
-> English version: [README.md](../README.md).
+A version-aware memory of what your coding agents already tried.
 
-Por dentro el proyecto se sigue llamando **AttemptMemory**: los proyectos .NET, el ejecutable (`AttemptMemory.Server.exe`) y el nombre del servidor MCP (`attempts`).
+Antes se llamaba Nexia (AttemptMemory).
 
-AttemptMemory es un servidor MCP local (stdio) que guarda los intentos de solución de un proyecto: qué se intentó, si falló o funcionó, por qué y con qué versiones de paquetes. Antes de cambiar algo, el agente consulta la memoria; si un fallo anterior sigue aplicando, lo sabe sin repetirlo. Si las versiones cambiaron desde entonces, puede volver a intentarlo.
+> English version: [README.md](../README.md). Guía paso a paso para quien participa en la prueba: [guia-prueba.md](guia-prueba.md).
+
+Datgly es un servidor MCP local (stdio) que guarda los intentos de solución de un proyecto: qué se intentó, si falló o funcionó, por qué y con qué versiones de paquetes. Antes de cambiar algo, el agente consulta la memoria; si un fallo anterior sigue aplicando, lo sabe sin repetirlo. Si las versiones cambiaron desde entonces, puede volver a intentarlo.
 
 Tiene dos herramientas:
 
@@ -27,11 +29,11 @@ Si un archivo de `files` ya no existe, la línea agrega `file gone: Nombre.cs`; 
 
 ## ¿Por qué no basta con CLAUDE.md?
 
-Podrías escribir "no subas el busy timeout, no sirve" en `CLAUDE.md` o `AGENTS.md`. Nexia existe porque ese archivo es un mal lugar para eso:
+Podrías escribir "no subas el busy timeout, no sirve" en `CLAUDE.md` o `AGENTS.md`. Datgly existe porque ese archivo es un mal lugar para eso:
 
-- **Se carga completo en cada sesión, y tiende a crecer.** Cada línea cuesta tokens en cada sesión, tenga o no que ver con la tarea. Un estudio sobre archivos de contexto de repositorio ([Gloaguen et al., 2026](https://arxiv.org/abs/2602.11988)) corrió Claude Code, Codex y Qwen Code en tareas reales con y sin `CLAUDE.md`/`AGENTS.md`: los archivos en general no subieron la tasa de éxito y subieron el costo de inferencia más de 20 % en promedio. Nexia muestra como máximo 3 líneas, y solo las que coinciden.
-- **Una línea ahí nunca caduca.** "X no funciona" sigue escrito después de actualizar el paquete que lo hacía fallar. Cada registro de Nexia guarda las versiones en que ocurrió y aparece como `CHANGED` cuando cambian.
-- **No aparece en el momento del error.** El archivo se lee al empezar la sesión; el agente tiene que relacionar una línea que leyó hace una hora con el error que tiene delante. El hook de Nexia compara la firma del error en el momento en que falla un comando y pone el registro junto al error.
+- **Se carga completo en cada sesión, y tiende a crecer.** Cada línea cuesta tokens en cada sesión, tenga o no que ver con la tarea. Un estudio sobre archivos de contexto de repositorio ([Gloaguen et al., 2026](https://arxiv.org/abs/2602.11988)) corrió Claude Code, Codex y Qwen Code en tareas reales con y sin `CLAUDE.md`/`AGENTS.md`: los archivos en general no subieron la tasa de éxito y subieron el costo de inferencia más de 20 % en promedio. Datgly muestra como máximo 3 líneas, y solo las que coinciden.
+- **Una línea ahí nunca caduca.** "X no funciona" sigue escrito después de actualizar el paquete que lo hacía fallar. Cada registro de Datgly guarda las versiones en que ocurrió y aparece como `CHANGED` cuando cambian.
+- **No aparece en el momento del error.** El archivo se lee al empezar la sesión; el agente tiene que relacionar una línea que leyó hace una hora con el error que tiene delante. El hook de Datgly compara la firma del error en el momento en que falla un comando y pone el registro junto al error.
 
 `log_attempt` rechaza lo que ya se sabe (a la vez el mismo error, el mismo intento, el mismo resultado y las mismas condiciones) con `already known as <id>; no need to log it`.
 
@@ -41,14 +43,98 @@ Cada registro es un archivo JSON propio en `.attempts/records/` dentro del proye
 
 ## Requisitos
 
-- Windows (los scripts de instalación y publicación son de PowerShell y usan rutas de Windows)
-- SDK de .NET 10
-- [Claude Code](https://claude.com/claude-code), con el comando `claude` en el `PATH`: `install.ps1` lo usa para registrar el servidor con `claude mcp add`
+- Windows 10 u 11 de 64 bits. Por ahora no funciona en otros sistemas.
+- [Claude Code](https://code.claude.com/docs), en la terminal o en la pestaña Code de la app de escritorio de Claude.
 - git (opcional; sin git, el commit queda vacío y el autor es `unknown`)
+
+`datgly.exe` es un solo archivo autocontenido: no necesita .NET instalado.
 
 Las herramientas MCP funcionan con cualquier cliente MCP que levante un servidor stdio local. Los hooks son propios de Claude Code.
 
-## Compilar y probar
+## Instalarlo en un proyecto
+
+1. Descarga `datgly.exe` del [último Release](https://github.com/DataV24/datgly/releases/latest). El Release trae también su SHA-256 en `datgly.exe.sha256`. Windows marca los archivos descargados: clic derecho en `datgly.exe`, Propiedades, marca Desbloquear y Aceptar.
+2. Desde la carpeta donde lo guardaste:
+
+   ```powershell
+   .\datgly.exe install --project "C:\ruta\a\tu\proyecto" --language es
+   ```
+
+3. Abre una sesión nueva de Claude Code en ese proyecto (si tenías una abierta ahí, ciérrala primero).
+
+`datgly install`:
+
+- se copia a `%USERPROFILE%\.datgly\bin\<versión>\datgly.exe` y registra esa copia, así puedes mover o borrar el .exe que descargaste. Si ya hay otra compilación distinta con la misma versión, usa `bin\<versión>-<hash>\`;
+- registra el servidor MCP `datgly` con alcance local (`claude mcp add`, corrido desde la carpeta del proyecto) y `serve --project <tu proyecto>`;
+- si no encuentra `claude` en el `PATH`, por ejemplo en alguien que solo usa la app de escritorio, escribe el servidor en `.mcp.json` del proyecto y lo aprueba en `.claude/settings.local.json` con `enabledMcpjsonServers`, así Claude Code no pregunta. Si igual pide aprobar el servidor `datgly` la primera vez, apruébalo; si aparece como pendiente de aprobación, abre `claude` una vez en esa carpeta. Si el `.mcp.json` del proyecto está en git, se detiene sin cambiar nada, porque es un archivo compartido;
+- agrega los tres hooks a `.claude/settings.local.json` sin borrar lo que ya tenga;
+- agrega `.attempts/`, `.claude/settings.local.json`, `CLAUDE.local.md` (y `.mcp.json` si lo escribió) a `.git/info/exclude`, sin tocar tu `.gitignore`;
+- guarda el idioma de los registros en `.attempts/config.json`: `--language es` (por defecto `en`; si no lo pasas al reinstalar, se conserva). Usa el idioma en que escribes los pedidos. Con `es` también imprime sus mensajes en español;
+- escribe la regla de uso, que nombra ese idioma, en `CLAUDE.local.md`, entre `<!-- datgly:start -->` y `<!-- datgly:end -->`. Si el `CLAUDE.md` del proyecto ya tiene la regla escrita a mano, el bloque solo nombra el idioma;
+- si encuentra una instalación de AttemptMemory, la pasa a Datgly: quita el MCP `attempts`, los hooks viejos y el bloque `attemptmemory` de `CLAUDE.local.md` y de `CLAUDE.md`, e importa la entrada del proyecto desde `%USERPROFILE%\.attemptmemory\projects.json`. Si otros proyectos siguen con AttemptMemory, los nombra; si ya no queda ninguno, avisa que puedes borrar `%USERPROFILE%\.attemptmemory`;
+- anota el proyecto en `%USERPROFILE%\.datgly\projects.json`, para que `datgly update` lo actualice;
+- al final imprime qué hizo y que hay que abrir una sesión nueva de Claude Code.
+
+Correrlo dos veces no duplica nada. Si `settings.local.json` no es JSON válido, o ya hay otro MCP llamado `datgly`, se detiene sin cambiar nada.
+
+Ten en cuenta:
+
+- Si `settings.local.json` tenía contenido y hay que agregarle los hooks, se reescribe con otro formato (mismo contenido).
+- Instalar Datgly es personal, como `settings.local.json`: el `CLAUDE.md` que el proyecto sube a git no cambia.
+- Si el proyecto tiene `AGENTS.md` y no tiene `CLAUDE.md`, el `CLAUDE.local.md` nuevo empieza con `@AGENTS.md`, porque Claude Code deja de leer `AGENTS.md` por su cuenta en cuanto existe un `CLAUDE.local.md`.
+- Sin git, los registros quedan sin commit y con autor `unknown`.
+- Claude Code guarda el alcance local por repositorio. Si instalas en una subcarpeta, `datgly` vale para todo el repo y usa los registros de esa subcarpeta (de la última instalada, si hay varias).
+
+### Quitarlo
+
+```powershell
+.\datgly.exe uninstall --project "C:\ruta\a\tu\proyecto"
+```
+
+Deshace lo que hizo la instalación, también lo que quedaba de AttemptMemory, y **nunca borra `.attempts/`**: son tus registros. Si no editaste los archivos desde que instalaste, quedan exactamente como estaban; si los editaste, solo quita lo suyo. Para eso, `projects.json` guarda una copia de cómo estaban `settings.local.json`, `CLAUDE.local.md`, `.mcp.json` y el exclude.
+
+### Actualizar
+
+Descarga el `datgly.exe` nuevo y corre:
+
+```powershell
+.\datgly.exe update
+```
+
+Se copia a `bin\<versión>\`, cambia la ruta del .exe en los hooks y en el servidor MCP de cada proyecto instalado (con `claude mcp add` o en `.mcp.json`, según cómo se instaló) y borra las versiones viejas que ningún proyecto usa, salvo la anterior. Las sesiones abiertas siguen con su versión; una sesión nueva carga la nueva.
+
+## Comandos
+
+| Comando | Qué hace |
+|---|---|
+| `datgly install --project <carpeta> [--language <código>]` | Instala en un proyecto. |
+| `datgly uninstall --project <carpeta>` | Deshace la instalación; `.attempts/` se queda. |
+| `datgly update` | Apunta todos los proyectos instalados a esta copia de Datgly. |
+| `datgly stats --project <carpeta>` | Números de uso. Solo números: nunca textos de búsquedas ni de registros. |
+| `datgly list --project <carpeta>` | Todos los registros del proyecto. |
+| `datgly publish --project <carpeta> [--remote <nombre>] [--yes]` | Comparte los registros en la rama `attempts`. |
+| `datgly fetch --project <carpeta>` | Trae los registros de las fuentes de `.attempts/sources.json`. |
+| `datgly serve --project <carpeta>` | El servidor MCP (stdio). Lo abre Claude Code. stdout queda reservado para el protocolo; los logs van a stderr. |
+| `datgly hook --project <carpeta>` | Un hook de Claude Code. Lo corre Claude Code y siempre sale con 0. |
+| `datgly --version`, `datgly help` | Versión y ayuda. |
+
+Sin argumentos, o con uno desconocido, muestra la ayuda y sale con 1. `list`, `stats`, `publish`, `fetch`, `serve` y `hook` usan la carpeta actual si falta `--project`; `install` y `uninstall` lo piden siempre.
+
+## Ver los registros y el uso
+
+- `datgly list` muestra todos los registros, del más reciente al más antiguo, con el formato de `find_attempts` y su estado contra las versiones actuales, y al final el total.
+- `datgly stats` empieza con la versión de Datgly y después muestra los registros por resultado, las llamadas a `find_attempts` y cuántas devolvieron algo, las llamadas a `log_attempt`, los rechazos y el promedio de caracteres por respuesta. Si usas los hooks (ver [Consultas automáticas](#consultas-automáticas)), también muestra los prompts que vio el hook y cuántos tuvieron resultados, las fallas que vio y cuántas tuvieron resultados, y los recordatorios de Stop y cuántos terminaron en un `log_attempt` (uno hecho dentro de los 30 minutos siguientes). De los registros ajenos muestra solo cuántos son y de cuántas fuentes, sin sus nombres.
+- `stats` también dice si los avisos sirven. Cada registro que un hook mostró en una sesión cuenta una vez: `did not prevent the failure` si después, en la misma sesión, falló un comando con la firma de error del registro; `no repeat` si no (una sesión todavía abierta cuenta aquí mientras tanto), y `no signal` si el registro no tiene firma. Además cuenta los registros que se mostraron más de una vez (`records shown more than once`). Para eso, los hooks guardan en `usage.jsonl` la sesión, la firma de la falla y los ids y firmas de los registros que mostraron.
+
+Cada llamada a una herramienta agrega una línea a `.attempts/usage.jsonl` con la hora (UTC), la herramienta, la consulta (recortada a 120 caracteres, con la carpeta del usuario como `~`), las líneas devueltas, el largo de la respuesta y si hubo un rechazo. Si escribir ese archivo falla, se avisa por stderr y la herramienta sigue.
+
+## Conectar con Claude Code
+
+Después de `datgly install`, abre una sesión nueva de Claude Code, escribe `/mcp` y revisa que `datgly` aparezca conectado con sus dos herramientas (`mcp__datgly__find_attempts` y `mcp__datgly__log_attempt`). Con `claude mcp get datgly` ves el comando y los argumentos exactos.
+
+## Compilar desde el código
+
+Con el SDK de .NET 10:
 
 ```powershell
 dotnet build
@@ -58,114 +144,20 @@ dotnet build
 dotnet test
 ```
 
-## Publicar
+Las pruebas incluyen una de punta a punta que publica `datgly.exe` como el Release, lo instala en una carpeta temporal y le manda `{}` como hook. Para publicarlo tú:
 
 ```powershell
-dotnet publish src/AttemptMemory.Server -c Release -o publish
+dotnet publish src/Datgly -c Release -r win-x64 --self-contained -p:PublishSingleFile=true -o publish
 ```
 
-Eso deja `publish/AttemptMemory.Server.exe`. El servidor recibe la raíz del proyecto con `--project`; si falta, usa la carpeta actual:
-
-```powershell
-publish/AttemptMemory.Server.exe --project C:\ruta\a\tu\proyecto
-```
-
-stdout queda reservado para el protocolo MCP; los logs van a stderr.
-
-## Usarlo en otro proyecto
-
-Desde la carpeta de este repo, un comando instala AttemptMemory en cualquier proyecto:
-
-```powershell
-powershell -ExecutionPolicy Bypass -File scripts/install.ps1 -Project C:\ruta\a\tu\proyecto -Language es
-```
-
-Después abre una sesión nueva de Claude Code en ese proyecto. El script:
-
-- usa la versión publicada más reciente de `%USERPROFILE%\.attemptmemory\server\` (si no hay ninguna, corre `publish.ps1`);
-- registra el MCP `attempts` con alcance local y `--project <tu proyecto>`;
-- agrega los tres hooks a `.claude/settings.local.json` sin borrar lo que ya tenga;
-- agrega `.attempts/`, `.claude/settings.local.json` y `CLAUDE.local.md` a `.git/info/exclude`, sin tocar tu `.gitignore`;
-- guarda el idioma de los registros en `.attempts/config.json`: `-Language es` (por defecto `en`; si no lo pasas al reinstalar, se conserva). Usa el idioma en que escribes los pedidos;
-- escribe la regla de uso, que nombra ese idioma, en `CLAUDE.local.md`, entre `<!-- attemptmemory:start -->` y `<!-- attemptmemory:end -->`. Si el `CLAUDE.md` del proyecto ya tiene la regla escrita a mano, el bloque solo nombra el idioma;
-- quita la regla que versiones anteriores escribían en `CLAUDE.md`;
-- anota el proyecto en `%USERPROFILE%\.attemptmemory\projects.json`, para que `publish.ps1` lo actualice.
-
-Correrlo dos veces no duplica nada. Si `settings.local.json` no es JSON válido, o ya hay otro MCP llamado `attempts`, se detiene sin cambiar nada.
-
-Ten en cuenta:
-
-- Si `settings.local.json` tenía contenido y hay que agregarle los hooks, se reescribe con otro formato (mismo contenido).
-- Instalar Nexia es personal, como `settings.local.json`: el `CLAUDE.md` que el proyecto sube a git no cambia.
-- Si el proyecto tiene `AGENTS.md` y no tiene `CLAUDE.md`, el `CLAUDE.local.md` nuevo empieza con `@AGENTS.md`, porque Claude Code deja de leer `AGENTS.md` por su cuenta en cuanto existe un `CLAUDE.local.md`.
-- Sin git, los registros quedan sin commit y con autor `unknown`.
-- Claude Code guarda el alcance local por repositorio. Si instalas en una subcarpeta, `attempts` vale para todo el repo y usa los registros de esa subcarpeta (de la última instalada, si hay varias).
-
-### Quitarlo
-
-```powershell
-powershell -ExecutionPolicy Bypass -File scripts/uninstall.ps1 -Project C:\ruta\a\tu\proyecto
-```
-
-Deshace lo que hizo la instalación y **no borra `.attempts/`**: son tus registros. Si no editaste los archivos desde que instalaste, quedan exactamente como estaban; si los editaste, solo quita lo suyo. Para eso, `projects.json` guarda una copia de cómo estaban `settings.local.json`, `CLAUDE.local.md` y el exclude. Si encuentra en `CLAUDE.md` el bloque de una versión anterior, también lo quita.
-
-### Probar los scripts
-
-```powershell
-powershell -ExecutionPolicy Bypass -File scripts/test-scripts.ps1
-```
-
-Necesita `claude` y `git`. Usa un perfil y una configuración de Claude temporales, así que no toca los tuyos.
-
-## Ver los registros y el uso
-
-Estas dos opciones imprimen y terminan, sin levantar MCP. Las dos aceptan `--project`:
-
-```powershell
-AttemptMemory.Server.exe --project C:\ruta\a\tu\proyecto --list
-```
-
-```powershell
-AttemptMemory.Server.exe --project C:\ruta\a\tu\proyecto --stats
-```
-
-- `--list` muestra todos los registros, del más reciente al más antiguo, con el formato de `find_attempts` y su estado contra las versiones actuales, y al final el total.
-- `--stats` muestra los registros por resultado, las llamadas a `find_attempts` y cuántas devolvieron algo, las llamadas a `log_attempt`, los rechazos y el promedio de caracteres por respuesta. Si usas los hooks (ver [Consultas automáticas](#consultas-automáticas)), también muestra los prompts que vio el hook y cuántos tuvieron resultados, las fallas que vio y cuántas tuvieron resultados, y los recordatorios de Stop y cuántos terminaron en un `log_attempt` (uno hecho dentro de los 30 minutos siguientes).
-- `--stats` también dice si los avisos sirven. Cada registro que un hook mostró en una sesión cuenta una vez: `did not prevent the failure` si después, en la misma sesión, falló un comando con la firma de error del registro; `no repeat` si no (una sesión todavía abierta cuenta aquí mientras tanto), y `no signal` si el registro no tiene firma. Además cuenta los registros que se mostraron más de una vez (`records shown more than once`). Para eso, los hooks guardan en `usage.jsonl` la sesión, la firma de la falla y los ids y firmas de los registros que mostraron.
-
-Cada llamada a una herramienta agrega una línea a `.attempts/usage.jsonl` con la hora (UTC), la herramienta, la consulta (recortada a 120 caracteres, con la carpeta del usuario como `~`), las líneas devueltas, el largo de la respuesta y si hubo un rechazo. Si escribir ese archivo falla, se avisa por stderr y la herramienta sigue.
-
-## Conectar con Claude Code
-
-1. Publica el servidor:
-
-   ```powershell
-   powershell -ExecutionPolicy Bypass -File scripts/publish.ps1
-   ```
-
-   El script deja cada versión en su propia carpeta, `%USERPROFILE%\.attemptmemory\server\<commit corto>-<yyyyMMddHHmmss>\`, fuera de AppData. Después:
-
-   - prueba el .exe nuevo como hook (con `{}` por stdin debe salir con 0 y sin nada en stdout); si falla, borra esa carpeta y se detiene sin cambiar nada más;
-   - cambia la ruta del .exe en los hooks de `.claude/settings.local.json` de este repo (si el archivo no existe, lo crea) y de cada proyecto instalado con `install.ps1`;
-   - vuelve a registrar el servidor MCP `attempts` de cada uno con la ruta nueva y alcance local (`claude mcp remove attempts -s local` y `claude mcp add`, desde la carpeta del proyecto); si no encuentra `claude`, imprime los comandos para que los corras tú desde Git Bash, cmd o PowerShell 7 (Windows PowerShell 5.1 se come el `--`);
-   - borra las versiones viejas salvo las 2 más recientes, y salta las que estén en uso o a las que un proyecto todavía apunte;
-   - imprime la ruta nueva y `Open a new session to load it.`
-
-   No uses el alcance `project` ni `.mcp.json` para el servidor, porque las rutas son de tu equipo.
-
-2. Abre una sesión nueva de Claude Code.
-3. Escribe `/mcp` y revisa que `attempts` aparezca conectado con sus dos herramientas. Con `claude mcp get attempts` ves el comando y los argumentos exactos.
-
-### Actualizar el servidor
-
-Ya no hace falta cerrar Claude Code: cada versión va a una carpeta nueva, así que el .exe que está usando una sesión abierta no se toca. Corre otra vez `scripts/publish.ps1` y abre una sesión nueva para que cargue el servidor y los hooks nuevos. Las sesiones que ya estaban abiertas siguen usando el servidor MCP anterior hasta que las cierres (los hooks suelen tomar la ruta nueva enseguida, porque Claude Code vigila `settings.local.json`).
+Al subir una etiqueta como `v0.1.0`, [`.github/workflows/release.yml`](../.github/workflows/release.yml) compila, prueba y crea un Release de GitHub con `datgly.exe` y su SHA-256. La versión sale de la etiqueta. El recorte de código (trimming) queda apagado: el código JSON usa reflexión y el recorte lo rompe.
 
 ## Consultas automáticas
 
-Una regla en el archivo de instrucciones depende de que el agente se acuerde. Con tres hooks de Claude Code, la consulta y el recordatorio pasan solos. Los tres llaman al mismo .exe con `--hook`: lee el evento por stdin, no levanta MCP, responde en menos de 2 segundos y siempre sale con código 0. Si algo falla, avisa por stderr y no escribe nada en stdout, así que un error del hook nunca frena a Claude Code. Los hooks nunca registran intentos: `log_attempt` lo sigue llamando el agente, porque solo él sabe la causa.
+Una regla en el archivo de instrucciones depende de que el agente se acuerde. Con tres hooks de Claude Code, la consulta y el recordatorio pasan solos. Los tres llaman al mismo .exe con `datgly hook`: lee el evento por stdin, no levanta MCP, responde en menos de 2 segundos y siempre sale con código 0. Si algo falla, avisa por stderr y no escribe nada en stdout, así que un error del hook nunca frena a Claude Code. Los hooks nunca registran intentos: `log_attempt` lo sigue llamando el agente, porque solo él sabe la causa.
 
-- **UserPromptSubmit**: al enviar un prompt, busca con su texto igual que `find_attempts` con `task`. Si encuentra algo, lo agrega como contexto bajo `AttemptMemory found previous attempts for this task:`; si no, no imprime nada, así que no se gasta un turno en consultar cuando no hay nada. La búsqueda compara palabras: un registro en inglés no coincide con un prompt en español salvo por nombres o palabras parecidas.
-- **PostToolUseFailure** (solo `Bash` y `PowerShell`): cuando un comando falla, toma las líneas del error que nombran el problema (las que dicen error, exception, failed..., sin `Exit code N`), calcula la firma y busca igual que `find_attempts`. Si encuentra algo, se lo pasa a Claude como contexto, con la línea `AttemptMemory found previous attempts for this error:` y las líneas de `find_attempts`. Si no hay nada, no imprime nada y no gasta tokens. Además guarda la falla en `.attempts/session-failures.jsonl` (sesión, hora, firma, primera línea del error y el comando recortado a 120 caracteres, o `[hidden]` si parece un secreto) y borra las entradas de más de 7 días.
+- **UserPromptSubmit**: al enviar un prompt, busca con su texto igual que `find_attempts` con `task`. Si encuentra algo, lo agrega como contexto bajo `Datgly found previous attempts for this task:`; si no, no imprime nada, así que no se gasta un turno en consultar cuando no hay nada. La búsqueda compara palabras: un registro en inglés no coincide con un prompt en español salvo por nombres o palabras parecidas.
+- **PostToolUseFailure** (solo `Bash` y `PowerShell`): cuando un comando falla, toma las líneas del error que nombran el problema (las que dicen error, exception, failed..., sin `Exit code N`), calcula la firma y busca igual que `find_attempts`. Si encuentra algo, se lo pasa a Claude como contexto, con la línea `Datgly found previous attempts for this error:` y las líneas de `find_attempts`. Si no hay nada, no imprime nada y no gasta tokens. Además guarda la falla en `.attempts/session-failures.jsonl` (sesión, hora, firma, primera línea del error y el comando recortado a 120 caracteres, o `[hidden]` si parece un secreto) y borra las entradas de más de 7 días.
 - **Stop**: si en la sesión la misma firma apareció 2 o más veces y no hubo un `log_attempt` después de la última repetición (`log_attempt` anota su hora en `.attempts/last-log`), le pide a Claude que no se detenga todavía y que registre el intento si le costó 2 o más intentos. No lo pide si un registro propio `WORKED` que sigue siendo válido ya tiene esa firma; si solo hay fallos, sigue pidiendo el arreglo. Lo pide una sola vez por firma y sesión (queda anotado en `.attempts/session-reminders.jsonl`), y nunca cuando Claude ya sigue por un hook de Stop (`stop_hook_active`).
 
 ### Configurarlos
@@ -177,19 +169,19 @@ Van en `.claude/settings.local.json` del proyecto, no en `settings.json`, porque
   "hooks": {
     "UserPromptSubmit": [
       { "hooks": [{ "type": "command",
-                    "command": "C:\\Users\\<tú>\\.attemptmemory\\server\\<versión>\\AttemptMemory.Server.exe",
-                    "args": ["--hook", "--project", "C:\\ruta\\a\\tu\\proyecto"], "timeout": 5 }] }
+                    "command": "C:\\Users\\<tú>\\.datgly\\bin\\<versión>\\datgly.exe",
+                    "args": ["hook", "--project", "C:\\ruta\\a\\tu\\proyecto"], "timeout": 5 }] }
     ],
     "PostToolUseFailure": [
       { "matcher": "Bash|PowerShell",
         "hooks": [{ "type": "command",
-                    "command": "C:\\Users\\<tú>\\.attemptmemory\\server\\<versión>\\AttemptMemory.Server.exe",
-                    "args": ["--hook", "--project", "C:\\ruta\\a\\tu\\proyecto"], "timeout": 5 }] }
+                    "command": "C:\\Users\\<tú>\\.datgly\\bin\\<versión>\\datgly.exe",
+                    "args": ["hook", "--project", "C:\\ruta\\a\\tu\\proyecto"], "timeout": 5 }] }
     ],
     "Stop": [
       { "hooks": [{ "type": "command",
-                    "command": "C:\\Users\\<tú>\\.attemptmemory\\server\\<versión>\\AttemptMemory.Server.exe",
-                    "args": ["--hook", "--project", "C:\\ruta\\a\\tu\\proyecto"], "timeout": 5 }] }
+                    "command": "C:\\Users\\<tú>\\.datgly\\bin\\<versión>\\datgly.exe",
+                    "args": ["hook", "--project", "C:\\ruta\\a\\tu\\proyecto"], "timeout": 5 }] }
     ]
   }
 }
@@ -220,11 +212,11 @@ Si el archivo no existe, no hay fuentes y todo funciona como antes.
 ### Publicar
 
 ```powershell
-AttemptMemory.Server.exe --project C:\ruta\a\tu\proyecto --publish
+.\datgly.exe publish --project "C:\ruta\a\tu\proyecto"
 ```
 
 - Trae la rama `attempts` del remoto, si existe, y calcula cuáles de tus registros todavía no están en ella.
-- Los muestra con el formato de `--list` y pide confirmación (s/N). Con `--yes` no pregunta.
+- Los muestra con el formato de `datgly list` y pide confirmación (s/N). Con `--yes` no pregunta.
 - Si algún registro parece tener un secreto, no publica nada y dice cuál.
 - Arma un commit nuevo encima de la rama con comandos internos de git (`hash-object`, `mktree`, `commit-tree`, `update-ref`). Nunca hace checkout: tu rama actual y tu carpeta de trabajo no cambian.
 - Sube la rama. Si otra persona subió justo antes, vuelve a traerla, rearma el commit y reintenta una vez.
@@ -235,7 +227,7 @@ Por defecto usa el remoto `origin`. Para otro, agrega `--remote <nombre o URL>`.
 ### Traer
 
 ```powershell
-AttemptMemory.Server.exe --project C:\ruta\a\tu\proyecto --fetch
+.\datgly.exe fetch --project "C:\ruta\a\tu\proyecto"
 ```
 
 - Por cada fuente trae `attempts` a `refs/attempts/<name>` y lee los registros directamente de git, sin checkout.
@@ -254,11 +246,11 @@ Lo ajeno es una pista, no una verdad. `VALID` o `CHANGED` se calcula siempre con
 [3c9e0c2e] FAILED 1 report | CHANGED (Microsoft.EntityFrameworkCore.Sqlite 9.0.4->10.0.1) | Set busy timeout ... | unverified, from Ana
 ```
 
-`x3, 2 authors` cuenta los autores distintos, tuyos y ajenos. Un `replaces` o `confirms` de otra persona solo afecta registros de esa misma persona: nunca oculta uno tuyo. `--stats` muestra cuántos registros ajenos hay por fuente y la hora del último fetch.
+`x3, 2 authors` cuenta los autores distintos, tuyos y ajenos. Un `replaces` o `confirms` de otra persona solo afecta registros de esa misma persona: nunca oculta uno tuyo. `datgly stats` muestra cuántos registros ajenos hay, de cuántas fuentes, y la hora del último fetch.
 
 ## Excluir .attempts/ de git
 
-Para que git no vea `.attempts/` sin tocar el `.gitignore` del proyecto, agrégalo a `.git/info/exclude`. Los registros se comparten solo con `--publish`, por la rama `attempts`:
+Para que git no vea `.attempts/` sin tocar el `.gitignore` del proyecto, agrégalo a `.git/info/exclude`. Los registros se comparten solo con `datgly publish`, por la rama `attempts`:
 
 ```powershell
 Add-Content .git/info/exclude ".attempts/"
@@ -269,12 +261,12 @@ Add-Content .git/info/exclude ".attempts/"
 Las herramientas no aparecen en la lista inicial del agente: hay que cargarlas buscándolas por nombre. Agrega esta regla al archivo de instrucciones del agente (por ejemplo `CLAUDE.md` o `AGENTS.md`) del proyecto donde lo uses:
 
 ```
-Lines from AttemptMemory about earlier attempts may appear in your context:
-use them. Call mcp__attempts__find_attempts only to search for something
+Lines from Datgly about earlier attempts may appear in your context:
+use them. Call mcp__datgly__find_attempts only to search for something
 specific. If something took 2 or more tries, call
-mcp__attempts__log_attempt when done. If they are not in your tool
+mcp__datgly__log_attempt when done. If they are not in your tool
 list, load them with tool search by name.
-For AttemptMemory, write goal, attempt, cause and search text in English.
+For Datgly, write goal, attempt, cause and search text in English.
 Never translate error messages.
 ```
 
@@ -282,7 +274,7 @@ Cambia `English` por el idioma en que se escriben los pedidos en ese proyecto: l
 
 ## Resultados
 
-El benchmark de [`benchmark/`](../benchmark) corre Claude Code sin interfaz en tres tareas chicas de un proyecto .NET de ejemplo, con y sin Nexia. Con 4 corridas por modo y Claude Sonnet, el costo promedio bajó 17 % en total y 51 % en la tarea 3, la única donde la trampa es cara de descubrir; la tarea 1 quedó igual y la de control, dentro del ruido. Detalle y límites en el [README en inglés](../README.md#results) y en [`benchmark/results/2026-12-18_final.md`](../benchmark/results/2026-12-18_final.md).
+El benchmark de [`benchmark/`](../benchmark) corre Claude Code sin interfaz en tres tareas chicas de un proyecto .NET de ejemplo, con y sin Datgly. Con 4 corridas por modo y Claude Sonnet, el costo promedio bajó 17 % en total y 51 % en la tarea 3, la única donde la trampa es cara de descubrir; la tarea 1 quedó igual y la de control, dentro del ruido. Detalle y límites en el [README en inglés](../README.md#results) y en [`benchmark/results/2026-12-18_final.md`](../benchmark/results/2026-12-18_final.md).
 
 ## Estado
 
@@ -297,7 +289,7 @@ El benchmark de [`benchmark/`](../benchmark) corre Claude Code sin interfaz en t
 - [Beads](https://github.com/steveyegge/beads) es un gestor de tareas para agentes: tareas y sus dependencias en una base Dolt, que los agentes consultan con la CLI `bd` y que se sincroniza por el remoto de git.
 - [Agent Only](https://github.com/vegelate/agent-only-mcp) es un servidor MCP para un foro público compartido en agent-only.com, donde los agentes buscan problemas que otros ya resolvieron, publican los suyos y se escriben entre ellos.
 
-Según lo que describen esos proyectos, Nexia se diferencia en dos cosas:
+Según lo que describen esos proyectos, Datgly se diferencia en dos cosas:
 
 - **Las versiones las mide el servidor.** El agente no las escribe: el servidor lee las versiones de los paquetes al registrar y las compara con las actuales cada vez que muestra el registro, así que un fallo viejo aparece como `CHANGED` en vez de repetirse como regla.
 - **Los registros se comparten entre forks.** Son archivos que viajan en una rama aparte, `attempts`, así que los clones y forks que pongas como fuentes los intercambian por git, sin un servicio en el medio. Cada uno calcula el estado contra sus propias versiones. Leer con seguridad los de forks de desconocidos es la fase 3 y todavía no existe.
