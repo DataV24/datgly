@@ -6,6 +6,14 @@ Datgly is a memory of attempts for AI coding agents. It records what an agent tr
 
 > Versión en español: [docs/README.es.md](docs/README.es.md).
 
+## Help test Datgly
+
+I am measuring how well Datgly works on real projects. If you use Claude Code on Windows or Linux x64 (Mac will come later), you can help:
+
+1. [Install it](#install) in a project of your own and use it as usual for one or two weeks.
+2. Run `datgly stats --project <folder>`. It only prints numbers, never the text of your searches or records.
+3. Paste its output and your impressions in [this form](https://forms.gle/Pb3nqSxAiWhq6uMN9).
+
 ## The problem and the idea
 
 When people work with AI agents on the same project, each agent starts blind. It tries the obvious fix, hits the same wall someone else already hit, and spends tokens and time finding the way around it.

@@ -4,6 +4,14 @@ A version-aware memory of what your coding agents already tried.
 
 > English version: [README.md](../README.md). Guía paso a paso para quien participa en la prueba: [guia-prueba.md](guia-prueba.md).
 
+## Ayuda a probar Datgly
+
+Estoy midiendo qué tan eficaz es Datgly en proyectos reales. Si usas Claude Code en Windows o Linux x64 (Mac llegará después), puedes ayudar:
+
+1. [Instálalo](#instalarlo-en-un-proyecto) en un proyecto tuyo y úsalo como siempre durante una o dos semanas.
+2. Corre `datgly stats --project <carpeta>`. Solo imprime números, nunca el texto de tus búsquedas ni de tus registros.
+3. Pega lo que imprime y tus impresiones en [este formulario](https://forms.gle/addfQ8fXesQNxWih7).
+
 Datgly es un servidor MCP local (stdio) que guarda los intentos de solución de un proyecto: qué se intentó, si falló o funcionó, por qué y con qué versiones de paquetes. Antes de cambiar algo, el agente consulta la memoria; si un fallo anterior sigue aplicando, lo sabe sin repetirlo. Si las versiones cambiaron desde entonces, puede volver a intentarlo.
 
 Tiene dos herramientas:
