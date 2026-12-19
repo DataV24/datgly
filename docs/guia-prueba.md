@@ -136,7 +136,8 @@ números, no tu código.
 
 Al instalarlo, Datgly agrega a tu proyecto la carpeta .attempts con las
 notas, y dos archivos de configuración para Claude Code: CLAUDE.local.md
-y .claude/settings.local.json. Si usas git, ninguno de ellos se sube a tu
+y .claude/settings.local.json, y a veces un tercero, .mcp.json. Si usas
+git, ninguno de ellos se sube a tu
 repositorio. Las notas rechazan textos que parezcan contraseñas o claves.
 
 Para quitarlo, abre PowerShell en C:\datgly y pega:

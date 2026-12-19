@@ -25,7 +25,21 @@ Ejemplo de respuesta de `find_attempts`:
 
 Si un archivo de `files` ya no existe, la línea agrega `file gone: Nombre.cs`; si cambió más de la mitad de sus líneas desde el commit del registro, según git, agrega `file changed: Nombre.cs`. Es solo una nota: no cambia `VALID` ni `CHANGED`. Sin git o sin commit no agrega nada. La búsqueda también suma puntos a un registro cuando el prompt, la tarea o el error nombran uno de sus archivos o clases, sin ruta ni extensión: `MigrationService.cs` y `MigrationService` cuentan igual.
 
-**Qué lee el servidor para medir versiones.** Hoy: los `PackageReference` y los target frameworks (`@framework`) de los `.csproj`, `Directory.Packages.props`, `pubspec.lock` (Dart y Flutter), el SDK de .NET (`@sdk`, de `global.json` o, si no hay, de `dotnet --version` con límite de 3 segundos) y el sistema operativo (`@os`: windows, linux o macos). Todavía no: npm (`package.json` y sus lock), pip (`requirements.txt`, `pyproject.toml`), Cargo, módulos de Go, Maven ni Gradle. En esos proyectos se puede registrar igual, pero sin paquetes que comparar las líneas dicen `VALID (no version check)`.
+**Qué lee el servidor para medir versiones.** Hoy: los `PackageReference` y los target frameworks (`@framework`) de los `.csproj`, `Directory.Packages.props`, `pubspec.lock` (Dart y Flutter), el SDK de .NET (`@sdk`, de `global.json` o, si no hay, de `dotnet --version` con límite de 3 segundos) y el sistema operativo (`@os`: windows, linux o macos).
+
+Desde v0.2.0, también estos archivos lock, que se detectan solos en cualquier carpeta del proyecto:
+
+- JavaScript: `package-lock.json` (lockfileVersion 1, 2 y 3), `pnpm-lock.yaml` y `yarn.lock` (clásico y Berry).
+- Python: `uv.lock`, `poetry.lock`, `Pipfile.lock` y las líneas fijadas con `==` de `requirements*.txt`. Los nombres se comparan como dice PEP 503: `Django_REST.framework` y `django-rest-framework` son el mismo.
+- Rust: `Cargo.lock`. Un crate con dos versiones muestra las dos: `1.0.109 | 2.0.52`.
+- PHP: `composer.lock` (`packages` y `packages-dev`).
+- Versiones del lenguaje: `@node` (`.nvmrc` o `.node-version`; si no, `node --version`), `@python` (`.python-version`; si no, `python --version`), `@rust` (`rust-toolchain.toml` o `rust-toolchain`; si no, `rustc --version`) y `@php` (`php --version`). Como con `@sdk`, el comando solo se corre, con límite de 3 segundos, si algún registro nombra esa clave.
+
+Solo cuentan las versiones exactas de los archivos lock. Un rango como `^1.2.0` en `package.json` o `>=2` en `pyproject.toml` no es una versión: **sin archivo lock, las versiones de ese ecosistema no se miden**, y `log_attempt` no acepta sus paquetes como condiciones. Se ignoran carpetas como `node_modules`, `.venv`, `venv`, `vendor`, `target`, `bin` y `obj`.
+
+Si el mismo nombre existe en dos ecosistemas (por ejemplo, un paquete en npm y en PyPI), la clave lleva prefijo: `npm:`, `pypi:`, `cargo:`, `composer:`, `nuget:` o `pub:`. `log_attempt` acepta el nombre solo cuando no hay ambigüedad; si la hay, lo rechaza y sugiere las claves con prefijo. Los registros viejos conservan sus claves.
+
+Todavía no: módulos de Go, Maven ni Gradle. En esos proyectos se puede registrar igual, pero sin paquetes que comparar las líneas dicen `VALID (no version check)`.
 
 ## ¿Por qué no basta con CLAUDE.md?
 

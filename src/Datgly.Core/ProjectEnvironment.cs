@@ -1,48 +1,95 @@
 using System.Diagnostics;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using System.Xml;
 using System.Xml.Linq;
+using Datgly.Core.Lockfiles;
 
 namespace Datgly.Core;
 
-/// <summary>Reads package and framework versions from the project files. Read it on every call: versions change during a session.</summary>
-public static class ProjectEnvironment
+/// <summary>Reads package, framework and language versions from the project files. Read it on every call: versions change during a session.</summary>
+public static partial class ProjectEnvironment
 {
     public const string FrameworkKey = "@framework";
     public const string SdkKey = "@sdk";
+    public const string NodeKey = "@node";
+    public const string PythonKey = "@python";
+    public const string RustKey = "@rust";
+    public const string PhpKey = "@php";
     public const string OsKey = "@os";
     public static readonly TimeSpan DotnetTimeout = TimeSpan.FromSeconds(3);
+    public static readonly TimeSpan ToolTimeout = TimeSpan.FromSeconds(3);
 
     private static readonly HashSet<string> IgnoredDirectories = new(StringComparer.OrdinalIgnoreCase)
     {
-        "bin", "obj", ".git", ".dart_tool", "node_modules", ".attempts",
+        "node_modules", ".venv", "venv", "vendor", "target", "bin", "obj", ".git", ".dart_tool", ".attempts",
     };
 
     /// <summary>
-    /// The environment for these records: @sdk falls back to <c>dotnet --version</c> only when one of them names it,
-    /// so a hook does not start dotnet on every call.
+    /// A language version: first from a project file; the command runs only when a record names the key,
+    /// so a hook does not start node or python on every call.
     /// </summary>
-    public static Dictionary<string, string> ReadFor(string projectRoot, IEnumerable<AttemptRecord> records) =>
-        Read(projectRoot, records.Any(r => NamesSdk(r.Conditions.Keys)));
+    private sealed record LanguageTool(string Key, Func<string, string?> FromFile, Func<string, string?> FromCommand);
 
-    public static bool NamesSdk(IEnumerable<string> names) =>
-        names.Any(n => string.Equals(n.Trim(), SdkKey, StringComparison.OrdinalIgnoreCase));
+    private static readonly LanguageTool[] Tools =
+    [
+        new(SdkKey, GlobalJsonSdk, DotnetVersion),
+        new(NodeKey, root => FirstLineUpward(root, ".nvmrc", ".node-version"), root => ToolVersion(root, "node", "--version")),
+        new(PythonKey, root => FirstLineUpward(root, ".python-version"), root => ToolVersion(root, "python", "--version")),
+        new(RustKey, RustToolchainFile, root => ToolVersion(root, "rustc", "--version")),
+        new(PhpKey, _ => null, root => ToolVersion(root, "php", "--version")),
+    ];
+
+    /// <summary>The keys whose version may need a command: @sdk, @node, @python, @rust and @php.</summary>
+    public static IReadOnlyList<string> LanguageKeys { get; } = Tools.Select(t => t.Key).ToArray();
+
+    /// <summary>The environment for these records: a language command runs only when one of them names its key.</summary>
+    public static MeasuredEnvironment ReadFor(string projectRoot, IEnumerable<AttemptRecord> records) =>
+        Read(projectRoot, NamedLanguages(records.SelectMany(r => r.Conditions.Keys)));
+
+    public static bool NamesSdk(IEnumerable<string> names) => NamedLanguages(names).Contains(SdkKey);
+
+    /// <summary>The language keys among these names, in any case.</summary>
+    public static HashSet<string> NamedLanguages(IEnumerable<string> names)
+    {
+        var result = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var n in names)
+        {
+            var key = LanguageKeys.FirstOrDefault(k => string.Equals(k, n.Trim(), StringComparison.OrdinalIgnoreCase));
+            if (key is not null)
+                result.Add(key);
+        }
+        return result;
+    }
 
     /// <summary>
     /// Packages, @framework, @os, and @sdk from global.json. With <paramref name="measureSdk"/> and no global.json,
     /// @sdk comes from <paramref name="dotnetVersion"/> (by default <c>dotnet --version</c>); if that fails, @sdk is left out.
     /// </summary>
-    public static Dictionary<string, string> Read(string projectRoot, bool measureSdk = false, Func<string, string?>? dotnetVersion = null)
+    public static MeasuredEnvironment Read(string projectRoot, bool measureSdk = false, Func<string, string?>? dotnetVersion = null) =>
+        Read(projectRoot, measureSdk ? [SdkKey] : [], (key, root) => key == SdkKey ? (dotnetVersion ?? DotnetVersion)(root) : DefaultCommand(key, root));
+
+    /// <summary>
+    /// Packages, @framework, @os, and each language version a project file gives. For a key in <paramref name="measure"/>
+    /// without such a file, <paramref name="command"/> (key, project folder) gives it; if that fails, the key is left out.
+    /// </summary>
+    public static MeasuredEnvironment Read(string projectRoot, IReadOnlyCollection<string> measure, Func<string, string, string?>? command = null)
     {
         var result = ReadPackages(projectRoot);
         result[OsKey] = CurrentOs();
-        var sdk = GlobalJsonSdk(projectRoot);
-        if (sdk is null && measureSdk)
-            sdk = (dotnetVersion ?? DotnetVersion)(projectRoot);
-        if (!string.IsNullOrWhiteSpace(sdk))
-            result[SdkKey] = sdk.Trim();
+        foreach (var tool in Tools)
+        {
+            var version = tool.FromFile(projectRoot);
+            if (string.IsNullOrWhiteSpace(version) && measure.Contains(tool.Key, StringComparer.OrdinalIgnoreCase))
+                version = (command ?? DefaultCommand)(tool.Key, projectRoot);
+            if (!string.IsNullOrWhiteSpace(version))
+                result[tool.Key] = version.Trim();
+        }
         return result;
     }
+
+    private static string? DefaultCommand(string key, string projectRoot) =>
+        Tools.FirstOrDefault(t => t.Key == key)?.FromCommand(projectRoot);
 
     public static string CurrentOs() =>
         OperatingSystem.IsWindows() ? "windows" : OperatingSystem.IsMacOS() ? "macos" : "linux";
@@ -50,39 +97,125 @@ public static class ProjectEnvironment
     /// <summary>sdk.version from the nearest global.json in the project folder or above it, as dotnet looks for it.</summary>
     public static string? GlobalJsonSdk(string projectRoot)
     {
-        for (var dir = new DirectoryInfo(projectRoot); dir is not null; dir = dir.Parent)
+        var path = FindUpward(projectRoot, "global.json");
+        if (path is null)
+            return null;
+        try
         {
-            var path = Path.Combine(dir.FullName, "global.json");
-            if (!File.Exists(path))
-                continue;
-            try
+            using var doc = JsonDocument.Parse(File.ReadAllText(path), new JsonDocumentOptions
             {
-                using var doc = JsonDocument.Parse(File.ReadAllText(path), new JsonDocumentOptions
-                {
-                    CommentHandling = JsonCommentHandling.Skip,
-                    AllowTrailingCommas = true,
-                });
-                return doc.RootElement.ValueKind == JsonValueKind.Object
-                    && doc.RootElement.TryGetProperty("sdk", out var s) && s.ValueKind == JsonValueKind.Object
-                    && s.TryGetProperty("version", out var v) && v.ValueKind == JsonValueKind.String
-                    ? v.GetString()
-                    : null;
-            }
-            catch (Exception ex) when (ex is JsonException or IOException or UnauthorizedAccessException)
-            {
-                Console.Error.WriteLine($"warning: could not read {path}: {ex.Message}");
-                return null;
-            }
+                CommentHandling = JsonCommentHandling.Skip,
+                AllowTrailingCommas = true,
+            });
+            return doc.RootElement.ValueKind == JsonValueKind.Object
+                && doc.RootElement.TryGetProperty("sdk", out var s) && s.ValueKind == JsonValueKind.Object
+                && s.TryGetProperty("version", out var v) && v.ValueKind == JsonValueKind.String
+                ? v.GetString()
+                : null;
         }
+        catch (Exception ex) when (ex is JsonException or IOException or UnauthorizedAccessException)
+        {
+            Console.Error.WriteLine($"warning: could not read {path}: {ex.Message}");
+            return null;
+        }
+    }
+
+    /// <summary>The nearest of these files in the project folder or above it, as nvm, pyenv and rustup look for them.</summary>
+    private static string? FindUpward(string projectRoot, params string[] names)
+    {
+        for (var dir = new DirectoryInfo(projectRoot); dir is not null; dir = dir.Parent)
+            foreach (var name in names)
+            {
+                var path = Path.Combine(dir.FullName, name);
+                if (File.Exists(path))
+                    return path;
+            }
         return null;
+    }
+
+    /// <summary>The first line that is not empty or a comment, without a leading "v" (.nvmrc often has "v20.11.0").</summary>
+    private static string? FirstLineUpward(string projectRoot, params string[] names)
+    {
+        var path = FindUpward(projectRoot, names);
+        if (path is null)
+            return null;
+        try
+        {
+            var line = File.ReadLines(path).Select(l => l.Trim()).FirstOrDefault(l => l.Length > 0 && l[0] != '#');
+            return line is null ? null : TrimV(line);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            Console.Error.WriteLine($"warning: could not read {path}: {ex.Message}");
+            return null;
+        }
+    }
+
+    /// <summary>toolchain.channel from rust-toolchain.toml, or the old rust-toolchain file (TOML or a single line).</summary>
+    private static string? RustToolchainFile(string projectRoot)
+    {
+        var path = FindUpward(projectRoot, "rust-toolchain.toml", "rust-toolchain");
+        if (path is null)
+            return null;
+        try
+        {
+            var lines = File.ReadLines(path).Select(l => l.Trim()).Where(l => l.Length > 0 && l[0] != '#').ToList();
+            foreach (var line in lines)
+                if (LineReader.TryValue(line, "channel", out var channel))
+                    return channel;
+            return lines.Count == 1 && !lines[0].StartsWith('[') ? lines[0] : null;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            Console.Error.WriteLine($"warning: could not read {path}: {ex.Message}");
+            return null;
+        }
     }
 
     /// <summary>Output of <c>dotnet --version</c> in the project folder, or null if it fails or takes longer than 3 seconds.</summary>
     public static string? DotnetVersion(string projectRoot)
     {
+        var output = RunTool(projectRoot, "dotnet", "--version", new()
+        {
+            ["DOTNET_CLI_TELEMETRY_OPTOUT"] = "1",
+            ["DOTNET_NOLOGO"] = "1",
+        }, out var stdoutOnly);
+        var version = stdoutOnly?.Trim();
+        return output is not null && !string.IsNullOrEmpty(version) && !version.Contains('\n') ? version : null;
+    }
+
+    /// <summary>
+    /// The version number in the first line that <paramref name="command"/> prints ("v20.11.0", "Python 3.12.1",
+    /// "rustc 1.83.0 (...)", "PHP 8.3.1 (cli) ..."), or null if it fails or takes longer than 3 seconds.
+    /// </summary>
+    public static string? ToolVersion(string projectRoot, string command, string argument)
+    {
+        var output = RunTool(projectRoot, command, argument, [], out _);
+        if (output is null)
+            return null;
+        var line = output.Split('\n').Select(l => l.Trim()).FirstOrDefault(l => l.Length > 0);
+        return line is null ? null : ParseVersion(line);
+    }
+
+    public static string? ParseVersion(string line)
+    {
+        var match = VersionNumber().Match(line);
+        return match.Success ? match.Groups[1].Value : null;
+    }
+
+    [GeneratedRegex(@"(?<![\w.])v?(\d+(?:\.\d+)+(?:[-+][0-9A-Za-z.+-]+)?)")]
+    private static partial Regex VersionNumber();
+
+    private static string TrimV(string version) =>
+        version.Length > 1 && version[0] is 'v' or 'V' && char.IsAsciiDigit(version[1]) ? version[1..] : version;
+
+    /// <summary>Stdout, or stderr if stdout is empty (old Pythons print the version there). Null if the command fails.</summary>
+    private static string? RunTool(string projectRoot, string command, string argument, Dictionary<string, string> environment, out string? stdoutOnly)
+    {
+        stdoutOnly = null;
         try
         {
-            var info = new ProcessStartInfo("dotnet")
+            var info = new ProcessStartInfo(command)
             {
                 WorkingDirectory = projectRoot,
                 RedirectStandardOutput = true,
@@ -90,22 +223,24 @@ public static class ProjectEnvironment
                 UseShellExecute = false,
                 CreateNoWindow = true,
             };
-            info.ArgumentList.Add("--version");
-            info.Environment["DOTNET_CLI_TELEMETRY_OPTOUT"] = "1";
-            info.Environment["DOTNET_NOLOGO"] = "1";
+            info.ArgumentList.Add(argument);
+            foreach (var (k, v) in environment)
+                info.Environment[k] = v;
             using var process = Process.Start(info);
             if (process is null)
                 return null;
             var stdout = process.StandardOutput.ReadToEndAsync();
-            _ = process.StandardError.ReadToEndAsync();
-            if (!process.WaitForExit(DotnetTimeout))
+            var stderr = process.StandardError.ReadToEndAsync();
+            if (!process.WaitForExit(ToolTimeout))
             {
                 try { process.Kill(entireProcessTree: true); } catch (InvalidOperationException) { }
-                Console.Error.WriteLine("warning: dotnet --version took longer than 3 seconds; @sdk not measured.");
+                Console.Error.WriteLine($"warning: {command} {argument} took longer than 3 seconds; its version was not measured.");
                 return null;
             }
-            var version = stdout.GetAwaiter().GetResult().Trim();
-            return process.ExitCode == 0 && version.Length > 0 && !version.Contains('\n') ? version : null;
+            if (process.ExitCode != 0)
+                return null;
+            stdoutOnly = stdout.GetAwaiter().GetResult();
+            return stdoutOnly.Trim().Length > 0 ? stdoutOnly : stderr.GetAwaiter().GetResult();
         }
         catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException or IOException)
         {
@@ -113,9 +248,9 @@ public static class ProjectEnvironment
         }
     }
 
-    private static Dictionary<string, string> ReadPackages(string projectRoot)
+    private static MeasuredEnvironment ReadPackages(string projectRoot)
     {
-        var found = new Dictionary<string, SortedSet<string>>(StringComparer.OrdinalIgnoreCase);
+        var table = new PackageTable();
 
         foreach (var file in EnumerateFiles(projectRoot).Order(StringComparer.Ordinal))
         {
@@ -123,21 +258,36 @@ public static class ProjectEnvironment
             try
             {
                 if (name.EndsWith(".csproj", StringComparison.OrdinalIgnoreCase))
-                    ReadCsproj(file, found);
+                    ReadCsproj(file, table);
                 else if (name.Equals("Directory.Packages.props", StringComparison.OrdinalIgnoreCase))
-                    ReadPackagesProps(file, found);
+                    ReadPackagesProps(file, table);
                 else if (name.Equals("pubspec.lock", StringComparison.OrdinalIgnoreCase))
-                    ReadPubspecLock(file, found);
+                    ReadPubspecLock(file, table);
+                else if (name.Equals("package-lock.json", StringComparison.OrdinalIgnoreCase))
+                    JavaScriptLocks.ReadPackageLock(file, table);
+                else if (name.Equals("pnpm-lock.yaml", StringComparison.OrdinalIgnoreCase))
+                    JavaScriptLocks.ReadPnpmLock(file, table);
+                else if (name.Equals("yarn.lock", StringComparison.OrdinalIgnoreCase))
+                    JavaScriptLocks.ReadYarnLock(file, table);
+                else if (name.Equals("uv.lock", StringComparison.OrdinalIgnoreCase) || name.Equals("poetry.lock", StringComparison.OrdinalIgnoreCase))
+                    OtherLocks.ReadTomlPackages(file, Ecosystem.PyPI, table);
+                else if (name.Equals("Pipfile.lock", StringComparison.OrdinalIgnoreCase))
+                    OtherLocks.ReadPipfileLock(file, table);
+                else if (OtherLocks.IsRequirements(name))
+                    OtherLocks.ReadRequirements(file, table);
+                else if (name.Equals("Cargo.lock", StringComparison.OrdinalIgnoreCase))
+                    OtherLocks.ReadTomlPackages(file, Ecosystem.Cargo, table);
+                else if (name.Equals("composer.lock", StringComparison.OrdinalIgnoreCase))
+                    OtherLocks.ReadComposerLock(file, table);
             }
-            catch (Exception ex) when (ex is XmlException or IOException or UnauthorizedAccessException)
+            catch (Exception ex) when (ex is XmlException or JsonException or IOException or UnauthorizedAccessException)
             {
                 Console.Error.WriteLine($"warning: could not read {file}: {ex.Message}");
             }
         }
 
-        var result = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var (key, versions) in found)
-            result[key] = string.Join(" | ", versions);
+        var result = new MeasuredEnvironment();
+        table.WriteTo(result);
         return result;
     }
 
@@ -167,7 +317,7 @@ public static class ProjectEnvironment
         }
     }
 
-    private static void ReadCsproj(string file, Dictionary<string, SortedSet<string>> found)
+    private static void ReadCsproj(string file, PackageTable table)
     {
         var doc = XDocument.Load(file);
         foreach (var el in doc.Descendants())
@@ -178,40 +328,40 @@ public static class ProjectEnvironment
                     var id = (string?)el.Attribute("Include") ?? (string?)el.Attribute("Update");
                     var version = (string?)el.Attribute("Version")
                         ?? el.Elements().FirstOrDefault(e => e.Name.LocalName == "Version")?.Value;
-                    Add(found, id, version);
+                    table.Add(Ecosystem.NuGet, id, version);
                     break;
                 case "TargetFramework":
                 case "TargetFrameworks":
                     foreach (var tfm in el.Value.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
-                        Add(found, FrameworkKey, tfm);
+                        table.AddGlobal(FrameworkKey, tfm);
                     break;
             }
         }
     }
 
-    private static void ReadPackagesProps(string file, Dictionary<string, SortedSet<string>> found)
+    private static void ReadPackagesProps(string file, PackageTable table)
     {
         var doc = XDocument.Load(file);
         foreach (var el in doc.Descendants().Where(e => e.Name.LocalName == "PackageVersion"))
         {
             var version = (string?)el.Attribute("Version")
                 ?? el.Elements().FirstOrDefault(e => e.Name.LocalName == "Version")?.Value;
-            Add(found, (string?)el.Attribute("Include") ?? (string?)el.Attribute("Update"), version);
+            table.Add(Ecosystem.NuGet, (string?)el.Attribute("Include") ?? (string?)el.Attribute("Update"), version);
         }
     }
 
     // pubspec.lock is YAML generated by the Dart tool, with a fixed shape:
     // packages:\n  name:\n    version: "1.2.3"
-    private static void ReadPubspecLock(string file, Dictionary<string, SortedSet<string>> found)
+    private static void ReadPubspecLock(string file, PackageTable table)
     {
         var inPackages = false;
         string? current = null;
         foreach (var raw in File.ReadLines(file))
         {
-            if (raw.Trim().Length == 0 || raw.TrimStart().StartsWith('#'))
+            if (LineReader.Skip(raw))
                 continue;
 
-            var indent = raw.Length - raw.TrimStart().Length;
+            var indent = LineReader.Indent(raw);
             var line = raw.Trim();
 
             if (indent == 0)
@@ -221,24 +371,12 @@ public static class ProjectEnvironment
             }
             else if (inPackages && indent == 2 && line.EndsWith(':'))
             {
-                current = Unquote(line[..^1]);
+                current = LineReader.Unquote(line[..^1]);
             }
             else if (inPackages && indent == 4 && current is not null && line.StartsWith("version:", StringComparison.Ordinal))
             {
-                Add(found, current, Unquote(line["version:".Length..].Trim()));
+                table.Add(Ecosystem.Pub, current, LineReader.Unquote(line["version:".Length..]));
             }
         }
-    }
-
-    private static string Unquote(string s) => s.Trim().Trim('"', '\'');
-
-    private static void Add(Dictionary<string, SortedSet<string>> found, string? name, string? version)
-    {
-        if (string.IsNullOrWhiteSpace(name) || string.IsNullOrWhiteSpace(version))
-            return;
-        name = name.Trim();
-        if (!found.TryGetValue(name, out var set))
-            found[name] = set = new SortedSet<string>(StringComparer.Ordinal);
-        set.Add(version.Trim());
     }
 }

@@ -21,7 +21,7 @@ public sealed class AttemptLogger(AttemptStore store, Func<string, SourceInfo> r
     public string Log(LogRequest request)
     {
         var outcome = ParseOutcome(request.Outcome);
-        var environment = ProjectEnvironment.Read(store.ProjectRoot, ProjectEnvironment.NamesSdk(request.Conditions ?? []));
+        var environment = ProjectEnvironment.Read(store.ProjectRoot, ProjectEnvironment.NamedLanguages(request.Conditions ?? []));
         var conditions = MeasureConditions(request.Conditions ?? [], environment);
         var source = readSource(store.ProjectRoot);
 
@@ -97,17 +97,24 @@ public sealed class AttemptLogger(AttemptStore store, Func<string, SourceInfo> r
         var result = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         foreach (var name in cleaned)
         {
-            if (name.Any(char.IsWhiteSpace) || name.Contains('=') || name.IndexOf('@', 1) > 0)
+            // "npm:@types/node" is fine: only the part after the ecosystem prefix must not carry a version.
+            var bare = Lockfiles.Ecosystems.TrySplit(name, out _, out var rest) ? rest : name;
+            if (name.Any(char.IsWhiteSpace) || name.Contains('=') || bare.IndexOf('@', 1) > 0)
                 throw new AttemptValidationException($"condition '{name}': pass only the package name; the server reads the version.");
 
-            var key = environment.Keys.FirstOrDefault(k => string.Equals(k, name, StringComparison.OrdinalIgnoreCase));
-            if (key is null)
+            switch (EnvironmentKeys.Resolve(name, environment))
             {
-                var closest = Closest(name, environment.Keys, 3);
-                var hint = closest.Count == 0 ? "the project has no packages." : "closest: " + string.Join(", ", closest) + ".";
-                throw new AttemptValidationException($"condition '{name}' is not in this project; {hint}");
+                case EnvironmentKeys.Found found:
+                    result[found.Key] = environment[found.Key];
+                    break;
+                case EnvironmentKeys.Ambiguous ambiguous:
+                    throw new AttemptValidationException(
+                        $"condition '{name}' is in more than one ecosystem; use {string.Join(" or ", ambiguous.Keys)}.");
+                default:
+                    var closest = Closest(name, environment.Keys, 3);
+                    var hint = closest.Count == 0 ? "the project has no packages." : "closest: " + string.Join(", ", closest) + ".";
+                    throw new AttemptValidationException($"condition '{name}' is not in this project; {hint}");
             }
-            result[key] = environment[key];
         }
         return result;
     }

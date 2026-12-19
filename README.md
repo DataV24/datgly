@@ -41,7 +41,21 @@ When a record is shown, its versions are compared with your project's current on
 
 A search also gives points to a record when the prompt, task or error names one of the record's files or classes, without path or extension: `MigrationService.cs` and `MigrationService` count the same.
 
-**What the server reads to measure versions.** Today: `PackageReference` and target frameworks (`@framework`) in `.csproj` files, `Directory.Packages.props`, `pubspec.lock` (Dart and Flutter), the .NET SDK (`@sdk`, from `global.json` or else `dotnet --version`, with a 3 second limit) and the operating system (`@os`: windows, linux or macos). Not yet: npm (`package.json`, lock files), pip (`requirements.txt`, `pyproject.toml`), Cargo, Go modules, Maven or Gradle. In those projects records can still be logged, but with no package names to check they show `VALID (no version check)`.
+**What the server reads to measure versions.** Today: `PackageReference` and target frameworks (`@framework`) in `.csproj` files, `Directory.Packages.props`, `pubspec.lock` (Dart and Flutter), the .NET SDK (`@sdk`, from `global.json` or else `dotnet --version`, with a 3 second limit) and the operating system (`@os`: windows, linux or macos).
+
+Since v0.2.0, also these lock files, found on their own anywhere in the project:
+
+- JavaScript: `package-lock.json` (lockfileVersion 1, 2 and 3), `pnpm-lock.yaml` and `yarn.lock` (classic and Berry).
+- Python: `uv.lock`, `poetry.lock`, `Pipfile.lock` and the lines pinned with `==` in `requirements*.txt`. Names are compared as PEP 503 says: `Django_REST.framework` and `django-rest-framework` are the same.
+- Rust: `Cargo.lock`. A crate locked at two versions shows both: `1.0.109 | 2.0.52`.
+- PHP: `composer.lock` (`packages` and `packages-dev`).
+- Language versions: `@node` (`.nvmrc` or `.node-version`, else `node --version`), `@python` (`.python-version`, else `python --version`), `@rust` (`rust-toolchain.toml` or `rust-toolchain`, else `rustc --version`) and `@php` (`php --version`). As with `@sdk`, a command only runs, with a 3 second limit, when a record names that key.
+
+Only exact versions from lock files count. A range such as `^1.2.0` in `package.json` or `>=2` in `pyproject.toml` is not a version: **without a lock file, that ecosystem's versions are not measured**, and `log_attempt` refuses its package names as conditions. Folders such as `node_modules`, `.venv`, `venv`, `vendor`, `target`, `bin` and `obj` are skipped.
+
+If the same name exists in two ecosystems (a package on npm and on PyPI, say), its key gets a prefix: `npm:`, `pypi:`, `cargo:`, `composer:`, `nuget:` or `pub:`. `log_attempt` takes the plain name when it is unambiguous; otherwise it refuses and lists the prefixed keys. Old records keep their keys.
+
+Not yet: Go modules, Maven or Gradle. In those projects records can still be logged, but with no package names to check they show `VALID (no version check)`.
 
 Lookups are cheap by design: at most 3 lines, `0 attempts.` when there is nothing, and never a dump of the whole memory.
 

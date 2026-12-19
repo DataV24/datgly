@@ -20,7 +20,7 @@ public static class ConditionChecker
         var changes = new List<string>();
         foreach (var (name, recorded) in conditions)
         {
-            var current = Lookup(environment, name);
+            var current = EnvironmentKeys.Current(environment, name, recorded);
             if (current is null)
                 changes.Add($"{name} {recorded}->missing");
             else if (!string.Equals(current, recorded, StringComparison.Ordinal))
@@ -28,15 +28,5 @@ public static class ConditionChecker
         }
 
         return new ConditionResult(changes.Count == 0 ? ConditionStatus.Valid : ConditionStatus.Changed, changes);
-    }
-
-    private static string? Lookup(IReadOnlyDictionary<string, string> environment, string name)
-    {
-        if (environment.TryGetValue(name, out var v))
-            return v;
-        foreach (var (k, value) in environment)
-            if (string.Equals(k, name, StringComparison.OrdinalIgnoreCase))
-                return value;
-        return null;
     }
 }
