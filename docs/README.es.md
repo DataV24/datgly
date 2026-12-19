@@ -2,8 +2,6 @@
 
 A version-aware memory of what your coding agents already tried.
 
-Antes se llamaba Nexia (AttemptMemory).
-
 > English version: [README.md](../README.md). Guía paso a paso para quien participa en la prueba: [guia-prueba.md](guia-prueba.md).
 
 Datgly es un servidor MCP local (stdio) que guarda los intentos de solución de un proyecto: qué se intentó, si falló o funcionó, por qué y con qué versiones de paquetes. Antes de cambiar algo, el agente consulta la memoria; si un fallo anterior sigue aplicando, lo sabe sin repetirlo. Si las versiones cambiaron desde entonces, puede volver a intentarlo.
@@ -85,7 +83,6 @@ Las herramientas MCP funcionan con cualquier cliente MCP que levante un servidor
 - agrega `.attempts/`, `.claude/settings.local.json`, `CLAUDE.local.md` (y `.mcp.json` si lo escribió) a `.git/info/exclude`, sin tocar tu `.gitignore`;
 - guarda el idioma de los registros en `.attempts/config.json`: `--language es` (por defecto `en`; si no lo pasas al reinstalar, se conserva). Usa el idioma en que escribes los pedidos. Con `es` también imprime sus mensajes en español;
 - escribe la regla de uso, que nombra ese idioma, en `CLAUDE.local.md`, entre `<!-- datgly:start -->` y `<!-- datgly:end -->`. Si el `CLAUDE.md` del proyecto ya tiene la regla escrita a mano, el bloque solo nombra el idioma;
-- si encuentra una instalación de AttemptMemory, la pasa a Datgly: quita el MCP `attempts`, los hooks viejos y el bloque `attemptmemory` de `CLAUDE.local.md` y de `CLAUDE.md`, e importa la entrada del proyecto desde `%USERPROFILE%\.attemptmemory\projects.json`. Si otros proyectos siguen con AttemptMemory, los nombra; si ya no queda ninguno, avisa que puedes borrar `%USERPROFILE%\.attemptmemory`;
 - anota el proyecto en `%USERPROFILE%\.datgly\projects.json`, para que `datgly update` lo actualice;
 - al final imprime qué hizo y que hay que abrir una sesión nueva de Claude Code.
 
@@ -105,7 +102,7 @@ Ten en cuenta:
 .\datgly.exe uninstall --project "C:\ruta\a\tu\proyecto"
 ```
 
-Deshace lo que hizo la instalación, también lo que quedaba de AttemptMemory, y **nunca borra `.attempts/`**: son tus registros. Si no editaste los archivos desde que instalaste, quedan exactamente como estaban; si los editaste, solo quita lo suyo. Para eso, `projects.json` guarda una copia de cómo estaban `settings.local.json`, `CLAUDE.local.md`, `.mcp.json` y el exclude.
+Deshace lo que hizo la instalación y **nunca borra `.attempts/`**: son tus registros. Si no editaste los archivos desde que instalaste, quedan exactamente como estaban; si los editaste, solo quita lo suyo. Para eso, `projects.json` guarda una copia de cómo estaban `settings.local.json`, `CLAUDE.local.md`, `.mcp.json` y el exclude.
 
 ### Actualizar
 

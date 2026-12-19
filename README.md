@@ -2,8 +2,6 @@
 
 A version-aware memory of what your coding agents already tried.
 
-Formerly called Nexia (AttemptMemory).
-
 Datgly is a memory of attempts for AI coding agents. It records what an agent tried on a project, whether it failed or worked, why, and with which package versions, so the next agent does not repeat a fix that is known to fail.
 
 > Versión en español: [docs/README.es.md](docs/README.es.md).
@@ -104,7 +102,6 @@ The MCP tools work with any MCP client that runs a local stdio server. The hooks
 - adds the three hooks to `.claude/settings.local.json`, keeping what is already there;
 - adds `.attempts/`, `.claude/settings.local.json`, `CLAUDE.local.md` (and `.mcp.json` when it wrote one) to `.git/info/exclude`, without touching your `.gitignore`;
 - writes a short usage rule to `CLAUDE.local.md`, between `<!-- datgly:start -->` and `<!-- datgly:end -->`;
-- moves an AttemptMemory install to Datgly: it removes the `attempts` MCP server, the old hooks and the `attemptmemory` block from `CLAUDE.local.md` and `CLAUDE.md`, and imports the project's entry from `%USERPROFILE%\.attemptmemory\projects.json`.
 
 Installing Datgly is personal, like `settings.local.json`, so the `CLAUDE.md` your project commits is left alone. If the project has an `AGENTS.md` and no `CLAUDE.md`, the new `CLAUDE.local.md` starts with `@AGENTS.md`, because Claude Code stops reading `AGENTS.md` on its own once a `CLAUDE.local.md` exists.
 
