@@ -91,7 +91,7 @@ public class KnownAndAppliedTests
 
         Assert.Equal(2, lines.Length);
         Assert.All(lines, l => Assert.True(l.Length <= AttemptSearch.MaxLineLength));
-        Assert.Single(lines, l => l.EndsWith(AttemptSearch.TryWorked));
+        Assert.Single(lines, l => l.EndsWith(AttemptSearch.TryWorked, StringComparison.Ordinal));
     }
 
     [Fact]

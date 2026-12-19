@@ -357,7 +357,7 @@ public class InstallerTests
         Assert.Contains(".mcp.json", File.ReadAllText(Path.Combine(p, ".git", "info", "exclude")));
         Assert.Equal("", GitStatus(p));
         Assert.Contains("aprobar el servidor MCP 'datgly'", s.Output);
-        Assert.DoesNotContain(s.Claude.Calls, c => c.StartsWith("mcp add"));
+        Assert.DoesNotContain(s.Claude.Calls, c => c.StartsWith("mcp add", StringComparison.Ordinal));
 
         Assert.Equal(0, s.Install(p, "es"));
         Assert.Equal(0, s.Uninstall(p));

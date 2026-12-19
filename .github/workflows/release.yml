@@ -81,6 +81,13 @@ jobs:
           cd out
           printf '%s  datgly-linux-x64' "$(sha256sum datgly-linux-x64 | cut -d' ' -f1)" > datgly-linux-x64.sha256
 
+      # It must run where there is no libicu, as on a fresh Ubuntu or WSL. If not, nothing is published.
+      - name: Run datgly-linux-x64 without libicu
+        shell: bash
+        run: |
+          docker run --rm -v "$PWD/out:/work:ro" -v "$PWD/.github/scripts:/scripts:ro" ubuntu:24.04 \
+            sh /scripts/test-without-icu.sh /work/datgly-linux-x64 "$VERSION"
+
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: linux

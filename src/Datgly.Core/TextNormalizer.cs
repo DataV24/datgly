@@ -30,14 +30,131 @@ public static class TextNormalizer
         "todos", "usted", "ustedes",
     };
 
+    // Accented letter -> base letter, for Latin (including Vietnamese), Greek and Cyrillic. Generated from what
+    // string.Normalize(FormD) did before, so search gives the same results without ICU (InvariantGlobalization).
+    private static readonly (string Accented, char Base)[] AccentTable =
+    [
+        ("ÀÁÂÃÄÅĀĂĄǍǞǠǺȀȂȦḀẠẢẤẦẨẪẬẮẰẲẴẶ", 'A'),
+        ("ḂḄḆ", 'B'),
+        ("ÇĆĈĊČḈ", 'C'),
+        ("ĎḊḌḎḐḒ", 'D'),
+        ("ÈÉÊËĒĔĖĘĚȄȆȨḔḖḘḚḜẸẺẼẾỀỂỄỆ", 'E'),
+        ("Ḟ", 'F'),
+        ("ĜĞĠĢǦǴḠ", 'G'),
+        ("ĤȞḢḤḦḨḪ", 'H'),
+        ("ÌÍÎÏĨĪĬĮİǏȈȊḬḮỈỊ", 'I'),
+        ("Ĵ", 'J'),
+        ("ĶǨḰḲḴ", 'K'),
+        ("ĹĻĽḶḸḺḼ", 'L'),
+        ("ḾṀṂ", 'M'),
+        ("ÑŃŅŇǸṄṆṈṊ", 'N'),
+        ("ÒÓÔÕÖŌŎŐƠǑǪǬȌȎȪȬȮȰṌṎṐṒỌỎỐỒỔỖỘỚỜỞỠỢ", 'O'),
+        ("ṔṖ", 'P'),
+        ("ŔŖŘȐȒṘṚṜṞ", 'R'),
+        ("ŚŜŞŠȘṠṢṤṦṨ", 'S'),
+        ("ŢŤȚṪṬṮṰ", 'T'),
+        ("ÙÚÛÜŨŪŬŮŰŲƯǓǕǗǙǛȔȖṲṴṶṸṺỤỦỨỪỬỮỰ", 'U'),
+        ("ṼṾ", 'V'),
+        ("ŴẀẂẄẆẈ", 'W'),
+        ("ẊẌ", 'X'),
+        ("ÝŶŸȲẎỲỴỶỸ", 'Y'),
+        ("ŹŻŽẐẒẔ", 'Z'),
+        ("àáâãäåāăąǎǟǡǻȁȃȧḁạảấầẩẫậắằẳẵặ", 'a'),
+        ("ḃḅḇ", 'b'),
+        ("çćĉċčḉ", 'c'),
+        ("ďḋḍḏḑḓ", 'd'),
+        ("èéêëēĕėęěȅȇȩḕḗḙḛḝẹẻẽếềểễệ", 'e'),
+        ("ḟ", 'f'),
+        ("ĝğġģǧǵḡ", 'g'),
+        ("ĥȟḣḥḧḩḫẖ", 'h'),
+        ("ìíîïĩīĭįǐȉȋḭḯỉị", 'i'),
+        ("ĵǰ", 'j'),
+        ("ķǩḱḳḵ", 'k'),
+        ("ĺļľḷḹḻḽ", 'l'),
+        ("ḿṁṃ", 'm'),
+        ("ñńņňǹṅṇṉṋ", 'n'),
+        ("òóôõöōŏőơǒǫǭȍȏȫȭȯȱṍṏṑṓọỏốồổỗộớờởỡợ", 'o'),
+        ("ṕṗ", 'p'),
+        ("ŕŗřȑȓṙṛṝṟ", 'r'),
+        ("śŝşšșṡṣṥṧṩ", 's'),
+        ("ţťțṫṭṯṱẗ", 't'),
+        ("ùúûüũūŭůűųưǔǖǘǚǜȕȗṳṵṷṹṻụủứừửữự", 'u'),
+        ("ṽṿ", 'v'),
+        ("ŵẁẃẅẇẉẘ", 'w'),
+        ("ẋẍ", 'x'),
+        ("ýÿŷȳẏẙỳỵỷỹ", 'y'),
+        ("źżžẑẓẕ", 'z'),
+        ("ǢǼ", 'Æ'),
+        ("Ǿ", 'Ø'),
+        ("ǣǽ", 'æ'),
+        ("ǿ", 'ø'),
+        ("ẛ", 'ſ'),
+        ("Ǯ", 'Ʒ'),
+        ("ǯ", 'ʒ'),
+        ("Ά", 'Α'),
+        ("Έ", 'Ε'),
+        ("Ή", 'Η'),
+        ("ΊΪ", 'Ι'),
+        ("Ό", 'Ο'),
+        ("ΎΫ", 'Υ'),
+        ("Ώ", 'Ω'),
+        ("ά", 'α'),
+        ("έ", 'ε'),
+        ("ή", 'η'),
+        ("ΐίϊ", 'ι'),
+        ("ό", 'ο'),
+        ("ΰϋύ", 'υ'),
+        ("ώ", 'ω'),
+        ("ϓϔ", 'ϒ'),
+        ("Ї", 'І'),
+        ("ӐӒ", 'А'),
+        ("Ѓ", 'Г'),
+        ("ЀЁӖ", 'Е'),
+        ("ӁӜ", 'Ж'),
+        ("Ӟ", 'З'),
+        ("ЍЙӢӤ", 'И'),
+        ("Ќ", 'К'),
+        ("Ӧ", 'О'),
+        ("ЎӮӰӲ", 'У'),
+        ("Ӵ", 'Ч'),
+        ("Ӹ", 'Ы'),
+        ("Ӭ", 'Э'),
+        ("ӑӓ", 'а'),
+        ("ѓ", 'г'),
+        ("ѐёӗ", 'е'),
+        ("ӂӝ", 'ж'),
+        ("ӟ", 'з'),
+        ("йѝӣӥ", 'и'),
+        ("ќ", 'к'),
+        ("ӧ", 'о'),
+        ("ўӯӱӳ", 'у'),
+        ("ӵ", 'ч'),
+        ("ӹ", 'ы'),
+        ("ӭ", 'э'),
+        ("ї", 'і'),
+        ("Ѷ", 'Ѵ'),
+        ("ѷ", 'ѵ'),
+        ("Ӛ", 'Ә'),
+        ("ӛ", 'ә'),
+        ("Ӫ", 'Ө'),
+        ("ӫ", 'ө'),
+    ];
+
+    private static readonly Dictionary<char, char> BaseLetters = AccentTable
+        .SelectMany(e => e.Accented.Select(c => (c, e.Base)))
+        .ToDictionary(x => x.c, x => x.Base);
+
+    /// <summary>Accented letters become their base letter; combining accents (already decomposed text) go.</summary>
     public static string RemoveAccents(string text)
     {
-        var decomposed = text.Normalize(NormalizationForm.FormD);
-        var sb = new StringBuilder(decomposed.Length);
-        foreach (var c in decomposed)
-            if (CharUnicodeInfo.GetUnicodeCategory(c) != UnicodeCategory.NonSpacingMark)
-                sb.Append(c);
-        return sb.ToString().Normalize(NormalizationForm.FormC);
+        var sb = new StringBuilder(text.Length);
+        foreach (var c in text)
+        {
+            if (CharUnicodeInfo.GetUnicodeCategory(c) == UnicodeCategory.NonSpacingMark)
+                continue;
+            sb.Append(BaseLetters.TryGetValue(c, out var b) ? b : c);
+        }
+        return sb.ToString();
     }
 
     /// <summary>Lowercase, no accents, whitespace collapsed. Used to group equal attempts.</summary>

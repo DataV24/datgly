@@ -23,8 +23,8 @@ public class SharingTests
         Assert.Equal(2, result.Published);
         var files = s.BranchFiles();
         Assert.Equal(2, files.Length);
-        Assert.Contains(files, f => f.EndsWith(id1 + ".json"));
-        Assert.Contains(files, f => f.EndsWith(id2 + ".json"));
+        Assert.Contains(files, f => f.EndsWith(id1 + ".json", StringComparison.Ordinal));
+        Assert.Contains(files, f => f.EndsWith(id2 + ".json", StringComparison.Ordinal));
         Assert.Equal("refs/heads/main", Git(s.A, "symbolic-ref", "HEAD").Trim());
         Assert.Equal(headBefore, Git(s.A, "rev-parse", "HEAD").Trim());
         Assert.Equal("", Git(s.A, "status", "--porcelain"));
@@ -90,9 +90,9 @@ public class SharingTests
         Assert.Equal(1, result.Published);
         var files = s.BranchFiles();
         Assert.Equal(3, files.Length);
-        Assert.Contains(files, f => f.EndsWith(a + ".json"));
-        Assert.Contains(files, f => f.EndsWith(a2 + ".json"));
-        Assert.Contains(files, f => f.EndsWith(b + ".json"));
+        Assert.Contains(files, f => f.EndsWith(a + ".json", StringComparison.Ordinal));
+        Assert.Contains(files, f => f.EndsWith(a2 + ".json", StringComparison.Ordinal));
+        Assert.Contains(files, f => f.EndsWith(b + ".json", StringComparison.Ordinal));
     }
 
     [Fact]

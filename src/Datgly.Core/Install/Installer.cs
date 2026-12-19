@@ -213,7 +213,7 @@ public sealed partial class Installer(DatglyPaths paths, IClaudeCli claude, Text
         if (next is not null && TrackedFiles.Base64(next) != TrackedFiles.Base64(current))
         {
             TrackedFiles.Write(entry.ClaudeLocal, localPath, next);
-            if (current is null && TrackedFiles.ReadText(localPath).StartsWith(RuleText.AgentsImport))
+            if (current is null && TrackedFiles.ReadText(localPath).StartsWith(RuleText.AgentsImport, StringComparison.Ordinal))
                 Say($"Wrote the usage rule in {localPath}, after an import of AGENTS.md so Claude Code keeps reading it",
                     $"Escribí la regla de uso en {localPath}, después de importar AGENTS.md para que Claude Code lo siga leyendo");
             else Say($"Wrote the usage rule in {localPath}", $"Escribí la regla de uso en {localPath}");

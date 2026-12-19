@@ -1,0 +1,6 @@
+root = true
+
+[*.cs]
+# Warn about string comparisons that depend on the culture. The analyzer skips this rule while
+# InvariantGlobalization is on, so build.yml also builds once with it off to check.
+dotnet_diagnostic.CA1310.severity = warning

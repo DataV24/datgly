@@ -72,8 +72,8 @@ public class WarningStatsTests
         var usage = new AttemptUsageLog(p.Root, TextWriter.Null).ReadAll();
         var prompt = usage.Single(u => u.Tool == AttemptHook.PromptTool);
         Assert.Equal("s1", prompt.Session);
-        Assert.Contains(prompt.Shown!, s => s.Id.EndsWith(withSignature) && s.Signature == ErrorSignature.Create(error));
-        Assert.Contains(prompt.Shown!, s => s.Id.EndsWith(noSignature) && s.Signature is null);
+        Assert.Contains(prompt.Shown!, s => s.Id.EndsWith(withSignature, StringComparison.Ordinal) && s.Signature == ErrorSignature.Create(error));
+        Assert.Contains(prompt.Shown!, s => s.Id.EndsWith(noSignature, StringComparison.Ordinal) && s.Signature is null);
         var failure = usage.Single(u => u.Tool == AttemptHook.FailureTool);
         Assert.Equal(ErrorSignature.Create(error), failure.Signature);
 

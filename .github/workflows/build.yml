@@ -18,3 +18,22 @@ jobs:
           dotnet-version: 10.0.x
       - run: dotnet build
       - run: dotnet test --no-build
+
+      # The published Linux binary must run where there is no libicu, as on a fresh Ubuntu or WSL.
+      - name: Publish datgly-linux-x64 and run it without libicu
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          dotnet publish src/Datgly/Datgly.csproj -c Release -r linux-x64 --self-contained -p:PublishSingleFile=true -o publish-linux --nologo
+          mkdir -p out
+          cp publish-linux/datgly out/datgly-linux-x64
+          chmod +x out/datgly-linux-x64
+          docker run --rm -v "$PWD/out:/work:ro" -v "$PWD/.github/scripts:/scripts:ro" ubuntu:24.04 \
+            sh /scripts/test-without-icu.sh /work/datgly-linux-x64 0.0.0-dev
+
+      # The analyzer skips CA1310 (comparisons that depend on the culture) while InvariantGlobalization is on.
+      # Building once more with it off, last and in its own folder, makes any such comparison an error.
+      - name: Check for culture-dependent comparisons (CA1310)
+        if: runner.os == 'Linux'
+        run: dotnet build --no-incremental -p:InvariantGlobalization=false -o check-ca1310
