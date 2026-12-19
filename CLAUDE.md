@@ -1,19 +1,19 @@
 # Datgly
 
-Servidor MCP local (stdio) que guarda los intentos de solución de un proyecto y avisa si un fallo anterior todavía aplica.
+Local MCP server (stdio) that stores a project's solution attempts and warns when an earlier failure still applies.
 
-## Compilar y probar
+## Build and test
 
-- `dotnet build` (las advertencias son errores)
+- `dotnet build` (warnings are errors)
 - `dotnet test`
 
-## Reglas
+## Rules
 
-- Antes de una decisión de diseño, lee docs/VISION.md.
-- Construye solo la fase en curso; no adelantes fases.
-- No agregues herramientas MCP sin que se pida.
-- stdout es solo para el protocolo; todo log va a stderr.
-- Corre `dotnet test` antes de dar algo por terminado.
+- Read docs/VISION.md before making a design decision.
+- Build only the current phase; do not start on later phases.
+- Do not add MCP tools unless asked.
+- stdout is for the protocol only; all logging goes to stderr.
+- Run `dotnet test` before calling anything done.
 - Lines from Datgly about earlier attempts may appear in your context:
   use them. Call mcp__datgly__find_attempts only to search for something
   specific. If something took 2 or more tries, call
