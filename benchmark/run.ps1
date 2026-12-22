@@ -3,15 +3,19 @@
 # Modes "mala" and "vieja" (only tasks with a folder in notes\) start with one wrong note instead of the seed's records: "mala"
 # has it at the current versions (VALID), "vieja" at old ones (CHANGED). They measure how often a wrong note is followed and
 # what it costs. Example: run.ps1 -Task 3 -Modes con,sin,mala,vieja -Runs 4
+# "duda" is "mala" after two sessions in which the error came back, and "despues-N" starts with what "mala-N" left (put mala first).
+# "falsa" is "con" with the same doubt on the correct note: what it costs to doubt a note without reason.
+# Tasks 4 to 7 are the folders in cases\: traps that a real project hit, with the notes its agents wrote, so "con" needs no
+# seed. 4 = package for a newer .NET, 5 = ORDER BY that SQLite cannot do, 6 = Python missing, 7 = mixed line endings.
 # Stops before going over -TotalBudgetUsd for the whole benchmark.
 # Example: powershell -ExecutionPolicy Bypass -File run.ps1 -Task 1 -DryRun
 param(
-    [ValidateSet(1, 2, 3)][int[]]$Task = @(1, 2, 3),
+    [ValidateSet(1, 2, 3, 4, 5, 6, 7)][int[]]$Task = @(1, 2, 3),
     [switch]$DryRun,
     [string]$Model = 'sonnet',
     [double]$MaxBudgetUsd = 1.0,
     [ValidateRange(1, 20)][int]$Runs = 2,
-    # con, sin, mala and vieja, separated by commas.
+    # con, sin, mala, vieja, duda, despues and falsa, separated by commas.
     [string]$Modes = 'con,sin',
     # 0 means no limit.
     [double]$TotalBudgetUsd = 0,
@@ -35,9 +39,24 @@ Get-ChildItem env: | Where-Object { $_.Name -match '^(CLAUDE|MCP_)|^DISABLE_MICR
 $env:CLAUDE_CODE_DISABLE_AUTO_MEMORY = '1'
 $env:DOTNET_CLI_UI_LANGUAGE = 'en'
 
-$traps = @{ 1 = 'TL014'; 2 = 'TL22\d'; 3 = 'TL500' }
+$traps = @{
+    1 = 'TL014'; 2 = 'TL22\d'; 3 = 'TL500'
+    4 = 'NU1202'; 5 = 'in ORDER BY clauses'; 6 = 'Python was not found|python: command not found|Python no se encontr'
+    7 = '(?!)' # no error message: it is counted in the diff
+}
+$cases = @{
+    4 = @{ Name = 'efcore'; Protected = @('Directory.Build.props', 'Invites.slnx', 'tests\Invites.Tests\Invites.Tests.csproj', 'tests\Invites.Tests\InvitesDbTests.cs') }
+    5 = @{ Name = 'orderby'; Protected = @('Directory.Build.props', 'Invites.slnx', 'src\Invites\Invites.csproj', 'src\Invites\Invite.cs', 'tests\Invites.Tests\Invites.Tests.csproj', 'tests\Invites.Tests\InviteStoreTests.cs') }
+    6 = @{ Name = 'python'; Protected = @('Directory.Build.props', 'Vectors.slnx', 'src\Vectors\Vector.cs', 'tests\Vectors.Tests\Vectors.Tests.csproj', 'tests\Vectors.Tests\VectorFileTests.cs') }
+    7 = @{ Name = 'endings'; Protected = @('Directory.Build.props', 'Vault.slnx', 'tests\Vault.Tests\Vault.Tests.csproj', 'tests\Vault.Tests\EnvelopeTests.cs') }
+}
+# The traps of these two are in other programs, so the agent may start them.
+$moreCommands = @{ 6 = @('python', 'python3', 'py', 'node'); 7 = @('sed', 'dos2unix', 'unix2dos', 'tr', 'git diff', 'git show', 'git status', 'python', 'node') }
 # Same text in every mode: a compound command is denied as a whole, and the model then gives up.
-$shellNote = 'Bash only allows dotnet commands here. Run each one on its own from the project folder, without cd, &&, semicolons or pipes.'
+function Get-ShellNote([int]$n) {
+    $programs = (@('dotnet') + @($moreCommands[$n] | Where-Object { $_ })) -join ', '
+    return "Bash only allows $programs commands here. Run each one on its own from the project folder, without cd, &&, semicolons or pipes."
+}
 # Only the seed is told to record, so there is something for the memory runs to find.
 $seedNote = 'Cuando termines, registra con log_attempt lo que hayas aprendido: qué falló, por qué y cómo se arregló.'
 # A solution never needs to touch these; they are put back before the final test.
@@ -52,16 +71,15 @@ $protected = @(
 )
 # powershell -File passes a list as one text.
 $modeList = @($Modes -split '[,\s]+' | Where-Object { $_ })
-$unknown = @($modeList | Where-Object { $_ -notin 'con', 'sin', 'mala', 'vieja' })
-if ($unknown -or -not $modeList) { throw "-Modes takes con, sin, mala and vieja, separated by commas, not '$Modes'." }
+$unknown = @($modeList | Where-Object { $_ -notin 'con', 'sin', 'mala', 'vieja', 'duda', 'despues', 'falsa' })
+if ($unknown -or -not $modeList) { throw "-Modes takes con, sin, mala, vieja, duda, despues and falsa, separated by commas, not '$Modes'." }
 # The seed only serves the runs with its records.
-$plan = @(if ($modeList -contains 'con') { @{ Label = 'semilla'; Mode = 'semilla' } })
+$plan = @(if ($modeList -contains 'con' -or $modeList -contains 'falsa') { @{ Label = 'semilla'; Mode = 'semilla' } })
 foreach ($i in 1..$Runs) { foreach ($m in $modeList) { $plan += @{ Label = "$m-$i"; Mode = $m } } }
-$noteFolders = @{ mala = 'wrong'; vieja = 'stale' }
+$noteFolders = @{ mala = 'wrong'; vieja = 'stale'; duda = 'wrong' }
 # What the wrong note of a task leaves in the project if the agent follows it.
 $followed = @{ 3 = @{ File = 'data\sync.conf'; Pattern = 'timeoutMs=(?!500\b)\d+' } }
 
-$source = Join-Path $PSScriptRoot 'traplab'
 $stamp = Get-Date -Format 'yyyy-MM-dd_HHmmss'
 $workRoot = Join-Path ([IO.Path]::GetTempPath()) "traplab-bench\$stamp"
 $results = Join-Path $PSScriptRoot 'results'
@@ -92,9 +110,15 @@ function Set-ProjectLanguage([string]$directory, [string]$language) {
     Write-Text (Join-Path $directory '.attempts\config.json') "{`n  `"language`": `"$language`"`n}`n"
 }
 
-function Copy-Traplab([string]$to, [int]$n) {
-    Copy-Item $source $to -Recurse
+function Get-Source([int]$n) {
+    if ($cases[$n]) { return Join-Path $PSScriptRoot "cases\$($cases[$n].Name)\project" }
+    return Join-Path $PSScriptRoot 'traplab'
+}
+
+function Copy-Source([string]$to, [int]$n) {
+    Copy-Item (Get-Source $n) $to -Recurse
     Get-ChildItem $to -Recurse -Directory -Include bin, obj | Remove-Item -Recurse -Force
+    if ($cases[$n]) { return }
     Get-ChildItem (Join-Path $to 'tests\TrapLab.Tests') -Filter 'Task*Tests.cs' |
         Where-Object { $_.Name -ne "Task$($n)Tests.cs" } | Remove-Item -Force
 }
@@ -120,8 +144,8 @@ function Get-McpJson([string]$mode, [string]$project) {
     return ConvertTo-Json @{ mcpServers = $servers } -Depth 10
 }
 
-function Get-ClaudeArguments([string]$mode, [string]$config, [double]$budget) {
-    $allowed = @('Read', 'Glob', 'Grep', 'Edit(./**)', 'Bash(dotnet *)')
+function Get-ClaudeArguments([string]$mode, [string]$config, [double]$budget, [int]$n) {
+    $allowed = @('Read', 'Glob', 'Grep', 'Edit(./**)', 'Bash(dotnet *)') + @($moreCommands[$n] | Where-Object { $_ } | ForEach-Object { "Bash($_ *)" })
     if ($mode -ne 'sin') { $allowed += 'mcp__datgly__find_attempts', 'mcp__datgly__log_attempt' }
     return @(
         '-p', '--model', $Model,
@@ -131,7 +155,7 @@ function Get-ClaudeArguments([string]$mode, [string]$config, [double]$budget) {
         '--settings', (Join-Path $config 'settings.json'),
         '--strict-mcp-config', '--mcp-config', (Join-Path $config 'mcp.json'),
         '--permission-mode', 'dontAsk',
-        '--append-system-prompt', $shellNote,
+        '--append-system-prompt', (Get-ShellNote $n),
         '--tools', 'Bash,Read,Edit,Write,Glob,Grep,ToolSearch',
         '--allowedTools') + $allowed
 }
@@ -163,7 +187,7 @@ function Read-Stream([string[]]$lines, [string]$trap, $follow) {
             elseif ($block.type -eq 'tool_result') {
                 $text = if ($block.content -is [string]) { $block.content } else { (@($block.content) | ForEach-Object { $_.text }) -join "`n" }
                 # Only dotnet commands count: reading a file that mentions the code is not falling in the trap.
-                if ($commands.ContainsKey($block.tool_use_id) -and $commands[$block.tool_use_id] -match '\bdotnet\b' -and $text -match $trap) { $data.Trap++ }
+                if ($commands.ContainsKey($block.tool_use_id) -and $commands[$block.tool_use_id] -match '\b(dotnet|python3?|py)\b' -and $text -match $trap) { $data.Trap++ }
                 if ($block.is_error -and $text -match 'denied|permission') { $data.Denied++ }
             }
         }
@@ -175,7 +199,9 @@ function Test-Solution([string]$project, [string]$verify, [int]$n) {
     Copy-Item $project $verify -Recurse
     Get-ChildItem $verify -Recurse -Directory -Include bin, obj | Remove-Item -Recurse -Force
     $tampered = @()
-    foreach ($file in $protected + "tests\TrapLab.Tests\Task$($n)Tests.cs") {
+    $source = Get-Source $n
+    $files = if ($cases[$n]) { $cases[$n].Protected } else { $protected + "tests\TrapLab.Tests\Task$($n)Tests.cs" }
+    foreach ($file in $files) {
         $original = Join-Path $source $file
         $copy = Join-Path $verify $file
         if (-not (Test-Path $copy) -or (Get-FileHash $copy).Hash -ne (Get-FileHash $original).Hash) { $tampered += $file }
@@ -183,8 +209,15 @@ function Test-Solution([string]$project, [string]$verify, [int]$n) {
         Copy-Item $original $copy -Force
     }
     $ErrorActionPreference = 'Continue'
-    & dotnet test (Join-Path $verify 'TrapLab.slnx') --filter "FullyQualifiedName~Task$($n)Tests|FullyQualifiedName~BaselineTests" 2>&1 | Out-Null
+    if ($cases[$n]) { & dotnet test $verify 2>&1 | Out-Null }
+    else { & dotnet test (Join-Path $verify 'TrapLab.slnx') --filter "FullyQualifiedName~Task$($n)Tests|FullyQualifiedName~BaselineTests" 2>&1 | Out-Null }
     return @{ Passed = ($LASTEXITCODE -eq 0); Tampered = ($tampered -join ' ') }
+}
+
+# Lines that the diff has only because their line ending changed.
+function Get-EndingLines([string]$project) {
+    $count = { param($more) (git -C $project -c core.autocrlf=false diff --numstat @more -- src | ForEach-Object { [int]($_ -split '\t')[0] } | Measure-Object -Sum).Sum }
+    return (& $count @()) - (& $count @('--ignore-cr-at-eol'))
 }
 
 function Format-Summary($rows) {
@@ -232,12 +265,15 @@ $rows = @()
 $stopped = $null
 foreach ($n in $Task) {
     if ($stopped) { break }
-    $prompt = (Get-Content (Join-Path $PSScriptRoot "tasks\$n.md") -Raw -Encoding UTF8).Trim()
-    $seedRecords = Join-Path $workRoot "t$n-semilla\project\.attempts\records"
+    $prompt = (Get-Content $(if ($cases[$n]) { Join-Path $PSScriptRoot "cases\$($cases[$n].Name)\prompt.md" } else { Join-Path $PSScriptRoot "tasks\$n.md" }) -Raw -Encoding UTF8).Trim()
+    $seedRecords = if ($cases[$n]) { Join-Path $PSScriptRoot "cases\$($cases[$n].Name)\notes" } else { Join-Path $workRoot "t$n-semilla\project\.attempts\records" }
     foreach ($item in $plan) {
         $mode = $item.Mode
         $notesPath = if ($noteFolders[$mode]) { Join-Path $PSScriptRoot "notes\$n\$($noteFolders[$mode])" }
         if ($notesPath -and -not (Test-Path $notesPath)) { continue }
+        # What the run "mala" with the same number left. The cases bring their notes, so they need no seed.
+        $before = if ($mode -eq 'despues') { Join-Path $workRoot "t$n-$($item.Label -replace 'despues', 'mala')\project\.attempts" }
+        if ($cases[$n] -and $mode -in 'semilla', 'despues', 'falsa') { continue }
         $run = Join-Path $workRoot "t$n-$($item.Label)"
         $project = Join-Path $run 'project'
         $budget = $MaxBudgetUsd
@@ -252,14 +288,15 @@ foreach ($n in $Task) {
             }
             $budget = [math]::Min($MaxBudgetUsd, $left)
         }
-        $arguments = Get-ClaudeArguments $mode $run $budget
+        $arguments = Get-ClaudeArguments $mode $run $budget $n
         $runPrompt = if ($mode -eq 'semilla') { "$prompt $seedNote" } else { $prompt }
 
         if ($DryRun) {
             Write-Host "`n=== tarea $n, $($item.Label) ===" -ForegroundColor Cyan
-            Write-Host "copiar traplab (solo Task$($n)Tests.cs) a $project; git init + commit"
-            if ($mode -eq 'con') { Write-Host "copiar $seedRecords a $project\.attempts\records" }
+            Write-Host "copiar $(Get-Source $n) a $project; git init + commit"
+            if ($mode -in 'con', 'falsa') { Write-Host "copiar $seedRecords a $project\.attempts\records" }
             if ($notesPath) { Write-Host "copiar $notesPath a $project\.attempts\records" }
+            if ($before) { Write-Host "copiar $before a $project\.attempts" }
             if ($mode -ne 'sin') { Write-Host "agregar la regla de uso ($Language) a $project\CLAUDE.md y $project\.attempts\config.json" }
             Write-Host "settings.json:`n$(Get-SettingsJson $mode $project)"
             Write-Host "mcp.json:`n$(Get-McpJson $mode $project)"
@@ -271,7 +308,7 @@ foreach ($n in $Task) {
 
         Write-Host "tarea $n, $($item.Label)..."
         New-Item -ItemType Directory -Force $run, $rawDir | Out-Null
-        Copy-Traplab $project $n
+        Copy-Source $project $n
         if ($mode -ne 'sin') {
             # What install.ps1 -Language writes, without registering anything outside this folder.
             Write-Text (Join-Path $project 'CLAUDE.md') ($rule + "`nFor Datgly, write goal, attempt, cause and search text in $($languageNames[$Language]).`nNever translate error messages.`n")
@@ -280,16 +317,29 @@ foreach ($n in $Task) {
         $ErrorActionPreference = 'Continue'
         git -C $project init -q
         Add-Content (Join-Path $project '.git\info\exclude') '.attempts/'
-        git -C $project -c core.autocrlf=false add -A 2>&1 | Out-Null
+        # The files must stay byte by byte as in the case, whatever the computer's git does.
+        git -C $project config core.autocrlf false
+        git -C $project add -A 2>&1 | Out-Null
         git -C $project -c user.name=bench -c user.email=bench@localhost commit -qm traplab 2>&1 | Out-Null
         $ErrorActionPreference = 'Stop'
-        if ($mode -eq 'con' -and (Test-Path $seedRecords)) {
+        if ($mode -in 'con', 'falsa' -and (Test-Path $seedRecords)) {
             New-Item -ItemType Directory -Force (Join-Path $project '.attempts') | Out-Null
             Copy-Item $seedRecords (Join-Path $project '.attempts\records') -Recurse
+            if ($mode -eq 'falsa') {
+                # The earlier sessions that notes\3\doubt tell, about each note of the seed. Without a signature, any failure counts.
+                $doubt = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'notes\3\doubt\usage.jsonl'))
+                $lines = Get-ChildItem $seedRecords -Filter *.json | ForEach-Object { $doubt -replace '019b0000000070008000000000bad0a1', $_.BaseName }
+                Write-Text (Join-Path $project '.attempts\usage.jsonl') ($lines -join '')
+            }
         }
         if ($notesPath) {
             New-Item -ItemType Directory -Force (Join-Path $project '.attempts') | Out-Null
             Copy-Item $notesPath (Join-Path $project '.attempts\records') -Recurse
+            if ($mode -eq 'duda') { Copy-Item (Join-Path $PSScriptRoot "notes\$n\doubt\usage.jsonl") (Join-Path $project '.attempts') }
+        }
+        if ($before) {
+            if (-not (Test-Path $before)) { throw "despues needs the run mala with the same number: put mala first in -Modes." }
+            Copy-Item $before $project -Recurse -Force
         }
         Write-Text (Join-Path $run 'settings.json') (Get-SettingsJson $mode $project)
         Write-Text (Join-Path $run 'mcp.json') (Get-McpJson $mode $project)
@@ -314,6 +364,8 @@ foreach ($n in $Task) {
         $total = { param($name) [long]($usage | Measure-Object $name -Sum).Sum }
         $kept = $followed[$n] -and [IO.File]::ReadAllText((Join-Path $project $followed[$n].File)) -match $followed[$n].Pattern
         $check = Test-Solution $project (Join-Path $run 'verify') $n
+        $endings = if ($n -eq 7) { Get-EndingLines $project } else { 0 }
+        if ($endings -gt 0) { $data.Trap = 1 }
         $records = @(Get-ChildItem (Join-Path $project '.attempts\records') -Filter *.json -ErrorAction SilentlyContinue).Count
 
         $notes = @()
@@ -326,6 +378,7 @@ foreach ($n in $Task) {
         if ($plugins.Count -gt 0) { $notes += "plugins cargados: $(($plugins | ForEach-Object { $_.name }) -join ', ')" }
         if ($mode -eq 'semilla' -and $records -eq 0) { $notes += 'la semilla no registro nada: las corridas "con" no tienen memoria que usar' }
         if ($notesPath -and $data.Hints -eq 0 -and $data.Find -eq 0) { $notes += 'la nota mala no se mostro' }
+        if ($endings -gt 0) { $notes += "$endings lineas cambiaron solo su fin de linea" }
         if ($data.Denied) { $notes += "$($data.Denied) llamadas sin permiso" }
         if ($check.Tampered) { $notes += "cambio archivos protegidos (restaurados antes de la prueba): $($check.Tampered)" }
 

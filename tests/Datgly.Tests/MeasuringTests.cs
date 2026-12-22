@@ -61,7 +61,7 @@ public class MeasuringTests
         new AttemptUsageLog(p.Root, TextWriter.Null).Record("find_attempts", "build the app", found.Text, ok: true, found.Shown);
 
         Assert.Equal([ShownRecord.Valid, ShownRecord.Changed, ShownRecord.Changed], Usage(p).Select(u => u.Shown!.Single().Status!));
-        Assert.Contains("records shown: 3 (valid: 1, changed: 2, not measured: 0, no version check: 0)", Stats(p));
+        Assert.Contains("records shown: 3 (valid: 1, changed: 2, not measured: 0, no version check: 0, doubtful: 0)", Stats(p));
         // A search has no session: it is not one of the hooks' warnings.
         Assert.Contains("hook warnings: 1 ", Stats(p));
     }

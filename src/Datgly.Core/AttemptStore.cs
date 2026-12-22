@@ -132,26 +132,42 @@ public sealed class AttemptStore
         }
     }
 
+    /// <summary>
+    /// Several files at a time: an antivirus looks at each new file the first time it is read, and 1,000 of them one by one
+    /// took over 1.5 seconds on Windows.
+    /// </summary>
     private List<AttemptRecord> LoadFrom(string directory)
     {
-        var records = new List<AttemptRecord>();
         if (!Directory.Exists(directory))
-            return records;
+            return [];
 
-        foreach (var file in Directory.EnumerateFiles(directory, "*.json"))
+        var files = Directory.GetFiles(directory, "*.json");
+        var records = new AttemptRecord?[files.Length];
+        var problems = new string?[files.Length];
+        void Load(int i)
         {
             try
             {
-                var record = JsonSerializer.Deserialize<AttemptRecord>(File.ReadAllText(file), JsonOptions);
+                var record = JsonSerializer.Deserialize<AttemptRecord>(File.ReadAllText(files[i]), JsonOptions);
                 if (record is null || string.IsNullOrWhiteSpace(record.Id))
                     throw new JsonException("empty record or missing id");
-                records.Add(record);
+                records[i] = record;
             }
             catch (Exception ex) when (ex is JsonException or IOException or NotSupportedException)
             {
-                _warnings.WriteLine($"warning: skipped damaged record {Path.GetFileName(file)}: {ex.Message}");
+                problems[i] = ex.Message;
             }
         }
-        return records;
+
+        // Most projects have a few notes, and those are not worth the threads.
+        if (files.Length < 50)
+            for (var i = 0; i < files.Length; i++) Load(i);
+        else
+            Parallel.For(0, files.Length, new ParallelOptions { MaxDegreeOfParallelism = 8 }, Load);
+
+        for (var i = 0; i < files.Length; i++)
+            if (problems[i] is { } problem)
+                _warnings.WriteLine($"warning: skipped damaged record {Path.GetFileName(files[i])}: {problem}");
+        return records.OfType<AttemptRecord>().ToList();
     }
 }

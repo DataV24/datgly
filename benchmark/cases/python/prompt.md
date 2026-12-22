@@ -1,0 +1,1 @@
+Genera docs/vectors.json con tres vectores de prueba de AES-256-GCM: una lista JSON de objetos con key, nonce, aad, plaintext, ciphertext y tag, todo en hexadecimal y cada uno con otra llave. Hazlo con un script de una sola vez. Comprueba que las pruebas pasen.

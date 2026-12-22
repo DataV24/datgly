@@ -175,7 +175,7 @@ public sealed class AttemptHook
         SaveFailure(new SessionFailure(sessionId, _now(), fingerprint?.Signature, Clean(command, MaxCommand), Clean(error, MaxErrorLine), fingerprint?.IsGeneric ?? false,
             Clean(reading.Excerpt.Length > 0 ? reading.Excerpt : output, MaxOutput), agent));
 
-        var found = fingerprint is null ? new SearchResult(AttemptSearch.NoResults, []) : Search(null, reading.Excerpt, alreadyShown: ShownTo(sessionId, agent));
+        var found = fingerprint is null ? new SearchResult(AttemptSearch.NoResults, []) : Search(sessionId, null, reading.Excerpt, alreadyShown: ShownTo(sessionId, agent));
         _usage.Record(FailureTool, error, found.Text, ok: true, new HookSource(sessionId, agent), fingerprint?.Signature, found.Shown);
         if (found.Text == AttemptSearch.NoResults)
             return null;
@@ -193,7 +193,7 @@ public sealed class AttemptHook
         var agent = Agent(input);
         var origin = PromptOrigin.Of(prompt, agent);
         var recent = _now() - EchoWindow;
-        var found = Search(prompt, null, r => !r.IsForeign && r.Record.CreatedAt > recent
+        var found = Search(Text(input, "session_id"), prompt, null, r => !r.IsForeign && r.Record.CreatedAt > recent
             && (origin != PromptOrigin.Person || prompt.Contains(r.Record.ShortId, StringComparison.OrdinalIgnoreCase)));
         _usage.Record(PromptTool, Clean(prompt, MaxPromptLogged), found.Text, ok: true, new HookSource(Text(input, "session_id"), agent, origin), null, found.Shown);
         return found.Text == AttemptSearch.NoResults ? null : Context("UserPromptSubmit", PromptHeader, found.Text);
@@ -228,10 +228,11 @@ public sealed class AttemptHook
         return r => ids.Value.Contains(r.Id);
     }
 
-    private SearchResult Search(string? task, string? error, Func<SearchRecord, bool>? hide = null, Func<AttemptRecord, bool>? alreadyShown = null)
+    private SearchResult Search(string? session, string? task, string? error, Func<SearchRecord, bool>? hide = null, Func<AttemptRecord, bool>? alreadyShown = null)
     {
         var all = _store.LoadForSearch();
-        return AttemptSearch.FindDetailed(all, task, error, shown => ProjectEnvironment.ReadFor(_store.ProjectRoot, shown, VersionLimit), _store.ProjectRoot, hide, alreadyShown);
+        return AttemptSearch.FindDetailed(all, task, error, shown => ProjectEnvironment.ReadFor(_store.ProjectRoot, shown, VersionLimit), _store.ProjectRoot, hide, alreadyShown,
+            NoteDoubts.In(_usage, session));
     }
 
     /// <summary>agent_id comes only from a subagent or an in-process teammate. A teammate in its own pane has its own session.</summary>
@@ -274,7 +275,7 @@ public sealed class AttemptHook
         // Most sessions end without a repeated error, and those need no versions.
         if (candidates.Count == 0)
             return null;
-        var known = KnownSignatures(candidates.Select(c => c.Last.Signature!).ToHashSet(StringComparer.Ordinal));
+        var known = KnownSignatures(candidates.Select(c => c.Last.Signature!).ToHashSet(StringComparer.Ordinal), sessionId);
         var repeated = candidates.FirstOrDefault(c => !known.Contains(c.Last.Signature!));
         if (repeated.Last is null)
             return null;
@@ -288,14 +289,16 @@ public sealed class AttemptHook
         return new JsonObject { ["decision"] = "block", ["reason"] = reason }.ToJsonString();
     }
 
-    /// <summary>The error signatures, of these, that have a WORKED record of mine at the current versions.</summary>
-    private HashSet<string> KnownSignatures(HashSet<string> signatures)
+    /// <summary>The error signatures, of these, that have a WORKED record of mine at the current versions and not in doubt.</summary>
+    private HashSet<string> KnownSignatures(HashSet<string> signatures, string session)
     {
         var mine = AttemptSearch.Current(_store.LoadAll())
             .Where(r => r.Outcome == AttemptOutcome.Worked && r.ErrorSignature is { } s && signatures.Contains(s))
             .ToList();
         var environment = ProjectEnvironment.ReadFor(_store.ProjectRoot, mine, VersionLimit);
+        var doubted = NoteDoubts.In(_usage, session);
         return mine
+            .Where(r => !doubted(r))
             .Where(r => ConditionChecker.Evaluate(r.Conditions, environment).Status != ConditionStatus.Changed)
             .Select(r => r.ErrorSignature)
             .OfType<string>()

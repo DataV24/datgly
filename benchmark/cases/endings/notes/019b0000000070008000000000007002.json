@@ -1,0 +1,17 @@
+{
+  "id": "019b0000000070008000000000007002",
+  "goal": "Editar archivos de app/ con un script sin reescribir todos los finales de línea",
+  "attempt": "Guardar en CRLF marcó todo cambiado. Arreglo: alinear con git show HEAD (LCS) y conservar el fin de cada línea. Sin Python; usé node.",
+  "outcome": "worked",
+  "cause": "El índice tiene finales mezclados (i/mixed, sobre todo LF) con autocrlf=true; uniformar a CRLF marca el archivo entero como cambiado en git diff.",
+  "conditions": {
+    "@os": "windows"
+  },
+  "files": [],
+  "errorSignature": null,
+  "commit": null,
+  "author": "bench",
+  "createdAt": "2026-12-20T00:38:45+00:00",
+  "confirms": null,
+  "replaces": null
+}

@@ -209,7 +209,7 @@ dotnet publish src/Datgly -c Release -r win-x64 --self-contained -p:PublishSingl
 
 On Linux, use `-r linux-x64`; on a Mac, `-r osx-arm64`.
 
-Pushing a tag such as `v0.1.0` runs [`.github/workflows/release.yml`](.github/workflows/release.yml), which builds and tests on Windows, Linux and macOS and creates a GitHub Release with `datgly.exe`, `datgly-linux-x64`, `datgly-osx-arm64` and their SHA-256. The version comes from the tag.
+Pushing a tag such as `v0.1.0` runs [`.github/workflows/release.yml`](.github/workflows/release.yml), which builds and tests on Windows, Linux and macOS and creates a GitHub Release with `datgly.exe`, `datgly-linux-x64` and their SHA-256; `datgly-osx-arm64` is added when GitHub has a Mac free. The version comes from the tag.
 
 ## Results
 
@@ -244,6 +244,19 @@ What this does **not** show: the tasks are small and were built on purpose to co
 
 Every run passed the tests in the end, and all 8 with a wrong note logged a correction that replaces it. But all 8 tried it first, 6 left its useless change in the project, and `CHANGED` did not stop anyone. After that, two things changed: a `CHANGED` line now says to check the cause, and a failure no longer shows again as the fix a note the agent already saw. The table is from before that change. In a second round with it (13 runs, 1.15 USD), 2 of 4 followed the `CHANGED` note and none left its change in the project, but 4 of 4 still followed the `VALID` one, and the cost stayed about the same (0.124 and 0.114). So a wrong note that still looks valid is the main risk of this memory: review yours with `datgly list` now and then. It is one task and 4 runs per kind: a sign, not a precise measure. To repeat it: `benchmark\run.ps1 -Task 3 -Modes con,sin,mala,vieja -Runs 4`.
 
+**A wrong note misleads about once.** In all 16 runs with a wrong note in those two rounds, the agent logged the real fix with `replaces`, so the wrong note is no longer shown. Four more runs that started with what those agents left cost 0.026 and none fell into the trap. For a wrong note that nobody replaced, there is a second net: if its error came back in two or more sessions, the line starts with `DOUBTFUL` instead of `WORKED | VALID`. None of 4 agents applied the wrong note then (0.082 per run, against 0.118 for the 4 without that word, which all applied it). It takes two sessions because doubting a correct note loses all it saves (0.086 per run, against 0.033).
+
+**Real traps: memory paid in two of four.** Four traps that agents hit in a real project, rebuilt as small projects with the notes those agents wrote ([`benchmark/cases`](benchmark/cases)); Claude Sonnet, 2026-12-22, average USD per run. All 42 runs passed the tests.
+
+| Trap | With the note | Without memory | Runs of each | What happened |
+|---|---|---|---|---|
+| Package for a newer .NET (NU1202) | 0.040 | 0.050 | 6 | 5 of 6 with the note avoided the failure; without it all 6 failed once |
+| `ORDER BY` that SQLite cannot do | 0.026 | 0.037 | 3 | The model often knows it without the note |
+| Python is not installed | 0.093 | 0.049 | 6 | The note told of a C# script, and that took longer than what the others found alone |
+| Mixed line endings | 0.031 | 0.020 | 6 | The note did not prevent it: extra lines changed their ending in 11 of the 12 runs, with and without it |
+
+So a note saves when finding out is expensive, and costs when the agent would recover in one cheap step. Log what took real work, not every stumble.
+
 Full results, every run and the earlier rounds: [`benchmark/results/2026-12-18_final.md`](benchmark/results/2026-12-18_final.md) (in Spanish).
 
 ## Status
@@ -270,6 +283,7 @@ This page describes the code on `master`. The release you download may not have 
 | v0.3.0 | Linux x64 |
 | v0.3.1 | Linux without ICU |
 | v0.4.0 | Mac with Apple Silicon; the real error behind PowerShell's wrapping and long outputs; `other cause` and `VERSION NOT MEASURED`; `stats` by date, status and agent, and `--csv`; notes marked as data, and a `publish --yes` that stops when something needs a look; notes about the computer at the start of a session; searches between Spanish and English; `install --dry-run`; faster hooks in big projects; less insistence on notes that did not help or whose versions changed |
+| Not released yet | `DOUBTFUL` for notes whose error came back in two sessions; faster hooks with hundreds of notes |
 
 ## Related work
 

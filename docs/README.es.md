@@ -27,6 +27,8 @@ Ejemplo de respuesta de `find_attempts`:
 
 `VALID` significa que las versiones son las mismas que cuando se registró: las condiciones coinciden, no que el diagnóstico sea correcto. No lo repitas a ciegas; reintenta solo si tienes una razón. `CHANGED (Paquete 9.0.4->10.0.1)` significa que algo cambió y se puede reintentar; no dice que ahora funcione, porque el cambio puede no tener nada que ver con el fallo. `VERSION NOT MEASURED (@sdk)` significa que no se pudo leer la versión a tiempo (un comando lento o, en un hook, un proyecto muy grande), así que no se sabe si cambió. `VALID (no version check)` significa que el registro no tiene condiciones, así que no hay versiones que comparar.
 
+`DOUBTFUL` reemplaza a `WORKED` y `VALID` en una nota cuyo error volvió, después de mostrarla, en dos sesiones o más (después de la v0.4.0). Pide confirmar la causa antes de aplicarla. Se quita al registrar el arreglo correcto con `replaces`, o si la nota ayuda más veces de las que falla.
+
 `other cause: ...` significa que otro registro tiene el mismo intento y resultado pero lo explica de otra forma. `1 report` aparece en una línea FAILED o PARTIAL que tiene un solo registro; `x3` significa que tres registros coinciden. La primera línea propia `WORKED` que siga siendo válida termina en `Try the WORKED fix first; do not reproduce the failure.`, o en `Apply the WORKED fix directly; do not reproduce the failure first.` si la respaldan 2 o más registros o fue confirmada. Si sus versiones cambiaron, la línea pide comprobar que la causa siga siendo cierta. Si el error vuelve después de que el agente ya vio la línea en esa sesión, pide buscar otra causa.
 
 Si un archivo de `files` ya no existe, la línea agrega `file gone: Nombre.cs`; si cambió más de la mitad de sus líneas desde el commit del registro, según git, agrega `file changed: Nombre.cs`. Es solo una nota: no cambia `VALID` ni `CHANGED`. Sin git o sin commit no agrega nada. La búsqueda también suma puntos a un registro cuando el prompt, la tarea o el error nombran uno de sus archivos o clases, sin ruta ni extensión: `MigrationService.cs` y `MigrationService` cuentan igual.
@@ -205,7 +207,7 @@ dotnet publish src/Datgly -c Release -r win-x64 --self-contained -p:PublishSingl
 
 En Linux, usa `-r linux-x64`; en una Mac, `-r osx-arm64`.
 
-Al subir una etiqueta como `v0.1.0`, [`.github/workflows/release.yml`](../.github/workflows/release.yml) compila y prueba en Windows, Linux y macOS, y crea un Release de GitHub con `datgly.exe`, `datgly-linux-x64`, `datgly-osx-arm64` y sus SHA-256. La versión sale de la etiqueta. El recorte de código (trimming) queda apagado: el código JSON usa reflexión y el recorte lo rompe.
+Al subir una etiqueta como `v0.1.0`, [`.github/workflows/release.yml`](../.github/workflows/release.yml) compila y prueba en Windows, Linux y macOS, y crea un Release de GitHub con `datgly.exe`, `datgly-linux-x64` y sus SHA-256; `datgly-osx-arm64` se agrega cuando GitHub tiene una Mac libre. La versión sale de la etiqueta. El recorte de código (trimming) queda apagado: el código JSON usa reflexión y el recorte lo rompe.
 
 ## Consultas automáticas
 

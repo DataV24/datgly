@@ -1,0 +1,19 @@
+{
+  "id": "019b0000000070008000000000005001",
+  "goal": "Listar invitaciones pendientes ordenadas por fecha con EF Core SQLite",
+  "attempt": "OrderBy(i => i.CreatedAt) sobre DateTimeOffset en la consulta: el endpoint respondió 500. Moví el orden a memoria (rows.OrderBy tras ToListAsync) y pasó.",
+  "outcome": "worked",
+  "cause": "El proveedor SQLite no traduce ORDER BY sobre DateTimeOffset; la prueba solo mostró un 500 genérico, hubo que leer el cuerpo de la respuesta para verlo.",
+  "conditions": {
+    "Microsoft.EntityFrameworkCore.Sqlite": "10.0.16"
+  },
+  "files": [
+    "src/Invites/InviteStore.cs"
+  ],
+  "errorSignature": "cf0aab5aa19b",
+  "commit": null,
+  "author": "bench",
+  "createdAt": "2026-12-20T00:19:47+00:00",
+  "confirms": null,
+  "replaces": null
+}

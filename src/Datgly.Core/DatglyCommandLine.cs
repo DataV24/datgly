@@ -220,7 +220,7 @@ public static class DatglyCommandLine
             {
                 case RunMode.List:
                     var all = store.LoadAll();
-                    output.WriteLine(AttemptReport.List(all, ProjectEnvironment.ReadFor(root, all)));
+                    output.WriteLine(AttemptReport.List(all, ProjectEnvironment.ReadFor(root, all), NoteDoubts.In(new AttemptUsageLog(root, warnings))));
                     return 0;
 
                 case RunMode.Stats:

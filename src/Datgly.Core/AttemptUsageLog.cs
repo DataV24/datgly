@@ -12,9 +12,10 @@ public sealed record ShownRecord(string Id, string? Signature, string? Status = 
     public const string Changed = "changed";
     public const string NotMeasured = "not measured";
     public const string NoCheck = "no version check";
+    public const string Doubtful = "doubtful";
 
-    public static ShownRecord From(AttemptRecord record, IReadOnlyDictionary<string, string> environment) =>
-        new(record.Id, record.ErrorSignature, ConditionChecker.Evaluate(record.Conditions, environment).Status switch
+    public static ShownRecord From(AttemptRecord record, IReadOnlyDictionary<string, string> environment, bool doubtful = false) =>
+        new(record.Id, record.ErrorSignature, doubtful ? Doubtful : ConditionChecker.Evaluate(record.Conditions, environment).Status switch
         {
             ConditionStatus.Valid => Valid,
             ConditionStatus.Changed => Changed,

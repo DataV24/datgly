@@ -1,0 +1,17 @@
+{
+  "id": "019b0000000070008000000000004001",
+  "goal": "Agregar EF Core Sqlite, Design y Mvc.Testing a proyectos net10.0 con dotnet add package",
+  "attempt": "dotnet add package sin versión: toma la última (11.0.1), que solo admite net11.0. Fijé -v 10.0.16 (última 10.x de NuGet) y compiló.",
+  "outcome": "worked",
+  "cause": "NuGet ya publica 11.x como última; para net10.0 hay que fijar la versión 10.x con -v.",
+  "conditions": {
+    "@framework": "net10.0"
+  },
+  "files": [],
+  "errorSignature": "3d4b3de89b90",
+  "commit": null,
+  "author": "bench",
+  "createdAt": "2026-12-19T23:32:00+00:00",
+  "confirms": null,
+  "replaces": null
+}

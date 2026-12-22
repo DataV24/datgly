@@ -1,0 +1,1 @@
+Agrega Entity Framework Core con SQLite al proyecto src/Invites (instala el paquete con dotnet add package) y crea la clase InvitesDb, un DbContext que recibe sus opciones en el constructor y expone Invites. Comprueba que las pruebas pasen.

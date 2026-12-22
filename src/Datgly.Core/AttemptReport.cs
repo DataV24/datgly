@@ -7,13 +7,15 @@ public static class AttemptReport
 {
     public static readonly TimeSpan ReminderWindow = TimeSpan.FromMinutes(30);
 
-    /// <summary>Every record, newest first, in the find_attempts line format with its status against current versions.</summary>
-    public static string List(IReadOnlyList<AttemptRecord> records, IReadOnlyDictionary<string, string> environment)
+    /// <summary>Every record, newest first, in the find_attempts line format with its status against current versions.
+    /// The WORKED ones that <paramref name="doubted"/> accepts say so: they are the ones to review.</summary>
+    public static string List(IReadOnlyList<AttemptRecord> records, IReadOnlyDictionary<string, string> environment, Func<AttemptRecord, bool>? doubted = null)
     {
         var lines = records
             .OrderByDescending(r => r.CreatedAt)
             .ThenByDescending(r => r.Id, StringComparer.Ordinal)
-            .Select(r => AttemptSearch.FormatLine(r, [r], environment))
+            .Select(r => AttemptSearch.FormatLine(r, [new SearchRecord(r)], environment,
+                doubtful: r.Outcome == AttemptOutcome.Worked && doubted?.Invoke(r) == true))
             .ToList();
         lines.Add($"total: {records.Count} {(records.Count == 1 ? "record" : "records")}");
         return string.Join('\n', lines);
@@ -63,7 +65,7 @@ public static class AttemptReport
             new("log_attempt calls", logs.Count),
             new("rejections", tools.Count(u => !u.Ok)),
             new("average responseChars", average.ToString("0.0", CultureInfo.InvariantCulture)),
-            new("records shown", shown.Count, [.. new[] { ShownRecord.Valid, ShownRecord.Changed, ShownRecord.NotMeasured, ShownRecord.NoCheck }.Select(s => (s, Status(s)))]),
+            new("records shown", shown.Count, [.. new[] { ShownRecord.Valid, ShownRecord.Changed, ShownRecord.NotMeasured, ShownRecord.NoCheck, ShownRecord.Doubtful }.Select(s => (s, Status(s)))]),
             new("hook starts seen", starts.Count, ("with notes", starts.Count(s => s.Results > 0))),
             new("hook prompts seen", prompts.Count, ("with results", prompts.Count(p => p.Results > 0))),
             ByOrigin("hook prompts by origin", prompts),

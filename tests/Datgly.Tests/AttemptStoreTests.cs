@@ -82,4 +82,22 @@ public class AttemptStoreTests
         var ex = Assert.Throws<AttemptValidationException>(() => store.ResolveShortId("deadbeef"));
         Assert.Contains("no record matches", ex.Message);
     }
+
+    [Fact]
+    public void ManyRecords_LoadInFileOrder_AndEachDamagedOneWarnsOnce()
+    {
+        using var p = new TempProject();
+        var warnings = new StringWriter();
+        var store = new AttemptStore(p.Root, warnings);
+        for (var i = 0; i < 120; i++)
+            store.Save(new AttemptRecord { Goal = $"g{i}", Attempt = "a", Cause = "c", Outcome = AttemptOutcome.Failed });
+        File.WriteAllText(Path.Combine(store.RecordsDirectory, "0.json"), "{");
+        File.WriteAllText(Path.Combine(store.RecordsDirectory, "z.json"), "nothing");
+
+        var ids = store.LoadAll().Select(r => r.Id).ToList();
+
+        Assert.Equal(Directory.GetFiles(store.RecordsDirectory, "*.json").Select(f => Path.GetFileNameWithoutExtension(f)!).Where(n => n.Length > 1), ids);
+        Assert.Equal(120, ids.Count);
+        Assert.Equal(2, warnings.ToString().Split("skipped damaged record").Length - 1);
+    }
 }

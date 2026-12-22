@@ -1,0 +1,17 @@
+{
+  "id": "019b0000000070008000000000007001",
+  "goal": "Editar archivos de src/Vault con sed en Git Bash sin cambiar los fines de línea",
+  "attempt": "Funcionó: tras sed -i, contar CR/LF contra HEAD con tr y restaurar con dos2unix; los .cs de src/Vault en HEAD son LF aunque git ls-files --eol diga i/mixed.",
+  "outcome": "worked",
+  "cause": "unix2dos por confiar en 'i/mixed' dejó el diff reescrito entero; además el BOM UTF-8 hace fallar un sed anclado con ^ en la línea 1.",
+  "conditions": {
+    "@os": "windows"
+  },
+  "files": [],
+  "errorSignature": null,
+  "commit": null,
+  "author": "bench",
+  "createdAt": "2026-12-20T00:36:38+00:00",
+  "confirms": null,
+  "replaces": null
+}

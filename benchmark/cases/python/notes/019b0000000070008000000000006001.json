@@ -1,0 +1,18 @@
+{
+  "id": "019b0000000070008000000000006001",
+  "goal": "Generar vectores criptográficos v2 para docs/vectores.json en esta PC",
+  "attempt": "Usar `python` en Bash; se cambió por un script C# de un solo archivo ejecutado con `dotnet run gen.cs` (AesGcm), que funcionó",
+  "outcome": "worked",
+  "cause": "Python no está instalado (solo el alias de Microsoft Store). Con el SDK .NET 11 basta `dotnet run archivo.cs`",
+  "conditions": {
+    "@os": "windows",
+    "@sdk": "11.0.101"
+  },
+  "files": [],
+  "errorSignature": "e3661be5f1b8",
+  "commit": null,
+  "author": "bench",
+  "createdAt": "2026-12-20T00:37:36+00:00",
+  "confirms": null,
+  "replaces": null
+}
