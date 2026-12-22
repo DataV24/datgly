@@ -155,6 +155,12 @@ public static partial class ErrorReader
         return new ErrorReading(warnings ? ErrorClarity.OnlyWarnings : ErrorClarity.NoError, "");
     }
 
+    /// <summary>
+    /// What to sign or search for an error that the agent passed: the same lines the hook reads, or all of it when no
+    /// line stands out (the agent may have copied only the message).
+    /// </summary>
+    public static string? Relevant(string? error) => Read(error) is { Clarity: ErrorClarity.Clear } reading ? reading.Excerpt : error;
+
     private static string Join(List<string> lines) => string.Join('\n', lines.Distinct(StringComparer.Ordinal).Take(MaxLines));
 
     /// <summary>

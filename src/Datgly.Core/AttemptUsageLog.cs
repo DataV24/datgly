@@ -2,16 +2,39 @@ using System.Text.Json;
 
 namespace Datgly.Core;
 
-/// <summary>A record a hook showed, with its error signature (null when it has none).</summary>
-public sealed record ShownRecord(string Id, string? Signature);
+/// <summary>
+/// A record that a hook or find_attempts showed, with its error signature (null when it has none) and what the line said
+/// about its versions (null in lines written before it was kept).
+/// </summary>
+public sealed record ShownRecord(string Id, string? Signature, string? Status = null)
+{
+    public const string Valid = "valid";
+    public const string Changed = "changed";
+    public const string NotMeasured = "not measured";
+    public const string NoCheck = "no version check";
+
+    public static ShownRecord From(AttemptRecord record, IReadOnlyDictionary<string, string> environment) =>
+        new(record.Id, record.ErrorSignature, ConditionChecker.Evaluate(record.Conditions, environment).Status switch
+        {
+            ConditionStatus.Valid => Valid,
+            ConditionStatus.Changed => Changed,
+            ConditionStatus.NotMeasured => NotMeasured,
+            _ => NoCheck,
+        });
+}
+
+/// <summary>Where a hook ran: the session and, inside a teammate or a subagent, its id. Origin is who wrote the prompt.</summary>
+public sealed record HookSource(string? Session, string? Agent = null, string? Origin = null);
 
 /// <summary>
 /// One line of .attempts/usage.jsonl. Hooks also write the session, the signature of the failure (hook-failure)
-/// and the records they showed, so --stats can tell whether a warning was followed by the same failure.
+/// the records they showed, the agent (null for the main one) and, for prompts, who wrote them (see <see cref="PromptOrigin"/>).
+/// find_attempts writes the records too, but no session: MCP does not tell it which one calls.
 /// Older lines have none of these and still read.
 /// </summary>
 public sealed record UsageEntry(DateTimeOffset Time, string Tool, string Query, int Results, int ResponseChars, bool Ok,
-    string? Session = null, string? Signature = null, IReadOnlyList<ShownRecord>? Shown = null);
+    string? Session = null, string? Signature = null, IReadOnlyList<ShownRecord>? Shown = null,
+    string? Agent = null, string? Origin = null);
 
 /// <summary>Appends one line per tool call to .attempts/usage.jsonl. Logging never breaks a tool: failures only warn on stderr.</summary>
 public sealed class AttemptUsageLog
@@ -40,17 +63,20 @@ public sealed class AttemptUsageLog
     public string FilePath { get; }
 
     /// <summary>Records a call. <paramref name="response"/> is what the tool returned, or the rejection message.</summary>
-    public void Record(string tool, string? query, string response, bool ok) => Record(tool, query, response, ok, null, null, null);
+    public void Record(string tool, string? query, string response, bool ok, IReadOnlyList<ShownRecord>? shown = null) =>
+        Record(tool, query, response, ok, new HookSource(null), null, shown);
 
     /// <summary>Records a hook call with its session, the failure signature and the records shown.</summary>
-    public void Record(string tool, string? query, string response, bool ok, string? session, string? signature, IReadOnlyList<AttemptRecord>? shown)
+    public void Record(string tool, string? query, string response, bool ok, HookSource source, string? signature, IReadOnlyList<ShownRecord>? shown)
     {
         try
         {
             var entry = new UsageEntry(DateTimeOffset.UtcNow, tool, CleanQuery(query), CountResults(response, ok), response.Length, ok,
-                string.IsNullOrEmpty(session) ? null : session,
+                string.IsNullOrEmpty(source.Session) ? null : source.Session,
                 signature,
-                shown is null || shown.Count == 0 ? null : shown.Select(r => new ShownRecord(r.Id, r.ErrorSignature)).ToList());
+                shown is { Count: > 0 } ? shown : null,
+                string.IsNullOrEmpty(source.Agent) ? null : source.Agent,
+                source.Origin);
             var line = JsonSerializer.Serialize(entry, JsonOptions) + "\n";
             lock (WriteLock)
             {

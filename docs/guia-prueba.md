@@ -191,13 +191,17 @@ Al terminar:
 
    ```
    Datgly 0.2.1
-   records: 3 (worked 2, partial 0, failed 1)
+   records: 3 (worked: 2, partial: 0, failed: 1)
    find_attempts calls: 4 (with results: 1)
    log_attempt calls: 3
    rejections: 0
    average responseChars: 120.5
+   records shown: 9 (valid: 6, changed: 1, not measured: 0, no version check: 2)
    hook prompts seen: 57 (with results: 6)
+   hook prompts by origin: 57 (person: 40, teammate: 0, session: 0, system: 17)
+   hook prompts with results by origin: 6 (person: 5, teammate: 0, session: 0, system: 1)
    hook failures seen: 12 (with results: 2)
+   hook failures of subagents and teammates: 3 (agents: 1)
    failed commands without a clear error: 3 (only warnings: 1)
    stop reminders: 2 (followed by log_attempt: 1)
    hook warnings: 5 (did not prevent the failure: 1, no repeat: 4, no signal: 0)

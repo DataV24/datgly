@@ -1,13 +1,14 @@
 namespace Datgly.Core;
 
 /// <summary>What a search showed: the text and the record behind each line.</summary>
-public sealed record SearchResult(string Text, IReadOnlyList<AttemptRecord> Shown);
+public sealed record SearchResult(string Text, IReadOnlyList<ShownRecord> Shown);
 
 /// <summary>Finds the few records that matter for a task or an error. Output is at most 3 short lines.</summary>
 public sealed class AttemptSearch(AttemptStore store)
 {
     public const int MaxLines = 3;
     public const int MaxLineLength = 300;
+    public const int MaxOtherCause = 120;
     public const int FileBonus = 2;
 
     /// <summary>
@@ -27,16 +28,19 @@ public sealed class AttemptSearch(AttemptStore store)
     }
 
     /// <summary>Searches my records and the ones fetched from sources, against the versions measured now.</summary>
-    public string Find(string? task, string? error)
+    public string Find(string? task, string? error) => FindDetailed(task, error).Text;
+
+    /// <summary>Like <see cref="Find(string?, string?)"/>, and also says which record each line shows.</summary>
+    public SearchResult FindDetailed(string? task, string? error)
     {
         var all = store.LoadForSearch();
         var environment = ProjectEnvironment.ReadFor(store.ProjectRoot, all.Select(r => r.Record));
-        return FindMixed(all, task, error, environment, store.ProjectRoot);
+        return FindDetailed(all, task, ErrorReader.Relevant(error), environment, store.ProjectRoot);
     }
 
     /// <summary>Searches my records and the ones fetched from sources.</summary>
     public string Find(string? task, string? error, IReadOnlyDictionary<string, string> environment) =>
-        FindMixed(store.LoadForSearch(), task, error, environment, store.ProjectRoot);
+        FindMixed(store.LoadForSearch(), task, ErrorReader.Relevant(error), environment, store.ProjectRoot);
 
     /// <summary>Searches only the given records, all treated as mine.</summary>
     public static string Find(IReadOnlyList<AttemptRecord> all, string? task, string? error, IReadOnlyDictionary<string, string> environment) =>
@@ -47,9 +51,12 @@ public sealed class AttemptSearch(AttemptStore store)
         IReadOnlyDictionary<string, string> environment, string? projectRoot = null) =>
         FindDetailed(all, task, error, environment, projectRoot).Text;
 
-    /// <summary>Like <see cref="FindMixed"/>, and also says which record each line shows.</summary>
+    /// <summary>
+    /// Like <see cref="FindMixed"/>, and also says which record each line shows. Records that <paramref name="hide"/>
+    /// accepts are not shown, but still replace the older ones they supersede.
+    /// </summary>
     public static SearchResult FindDetailed(IReadOnlyList<SearchRecord> all, string? task, string? error,
-        IReadOnlyDictionary<string, string> environment, string? projectRoot = null)
+        IReadOnlyDictionary<string, string> environment, string? projectRoot = null, Func<SearchRecord, bool>? hide = null)
     {
         var none = new SearchResult(NoResults, []);
 
@@ -66,7 +73,7 @@ public sealed class AttemptSearch(AttemptStore store)
         foreach (var r in unique)
             if (r.Record.Replaces is { } target && byId.TryGetValue(target, out var t) && MayAffect(r, t))
                 replaced.Add(t.Record.Id);
-        var visible = unique.Where(r => !replaced.Contains(r.Record.Id)).ToList();
+        var visible = unique.Where(r => !replaced.Contains(r.Record.Id) && hide?.Invoke(r) != true).ToList();
         if (visible.Count == 0)
             return none;
 
@@ -161,7 +168,7 @@ public sealed class AttemptSearch(AttemptStore store)
         }).ToList();
         return lines.Count == 0
             ? none
-            : new SearchResult(string.Join('\n', lines), groups.Select(g => g.Latest.Record).ToList());
+            : new SearchResult(string.Join('\n', lines), groups.Select(g => ShownRecord.From(g.Latest.Record, environment)).ToList());
     }
 
     /// <summary>Mine may point at anything; a fetched record only at records of the same source and author.</summary>
@@ -207,7 +214,21 @@ public sealed class AttemptSearch(AttemptStore store)
             : ending;
 
         var body = $"[{shown.ShortId}] {shown.Outcome.ToString().ToUpperInvariant()} {count} | {status} | {Flat(shown.Attempt)} | cause: {Flat(shown.Cause)} | goal: {Flat(shown.Goal)}";
-        return Shorten(body, MaxLineLength - suffix.Length) + suffix;
+        return Shorten(body, MaxLineLength - suffix.Length) + OtherCause(shown, members) + suffix;
+    }
+
+    /// <summary>
+    /// Records of a group share the attempt and the outcome, not always the cause: adds the latest different one, on top
+    /// of the usual length. Never a fetched cause in a line of mine: it would read as my own.
+    /// </summary>
+    private static string OtherCause(AttemptRecord shown, IReadOnlyCollection<SearchRecord> members)
+    {
+        var cause = TextNormalizer.Normalize(shown.Cause);
+        var onlyForeign = members.All(m => m.IsForeign);
+        var other = members
+            .Where(m => (onlyForeign || !m.IsForeign) && TextNormalizer.Normalize(m.Record.Cause) != cause)
+            .MaxBy(m => m.Record.CreatedAt);
+        return other is null ? "" : " | other cause: " + Shorten(Flat(other.Record.Cause), MaxOtherCause);
     }
 
     private static string Shorten(string text, int max) =>

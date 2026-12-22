@@ -35,7 +35,7 @@ public sealed class AttemptLogger(AttemptStore store, Func<string, SourceInfo> r
             Cause = request.Cause?.Trim() ?? "",
             Conditions = conditions,
             Files = (request.Files ?? []).Select(f => f.Trim()).Where(f => f.Length > 0).Distinct().ToList(),
-            ErrorSignature = string.IsNullOrWhiteSpace(request.Error) ? null : ErrorSignature.Create(request.Error),
+            ErrorSignature = string.IsNullOrWhiteSpace(request.Error) ? null : ErrorSignature.Create(ErrorReader.Relevant(request.Error)!),
             Commit = source.Commit,
             Author = string.IsNullOrWhiteSpace(source.Author) ? "unknown" : source.Author,
             CreatedAt = DateTimeOffset.UtcNow,

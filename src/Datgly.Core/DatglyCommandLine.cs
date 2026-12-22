@@ -15,7 +15,8 @@ public enum RunMode
     Fetch,
 }
 
-public sealed record CommandLineOptions(RunMode Mode, string ProjectRoot, string Remote = "origin", bool Yes = false, string? Language = null);
+public sealed record CommandLineOptions(RunMode Mode, string ProjectRoot, string Remote = "origin", bool Yes = false, string? Language = null,
+    DateTimeOffset? Since = null, DateTimeOffset? Until = null, bool Csv = false);
 
 /// <summary>Parses datgly's commands and runs the ones that only print a report.</summary>
 public static class DatglyCommandLine
@@ -31,8 +32,9 @@ public static class DatglyCommandLine
           uninstall --project <folder>
                         Undo the install. The records in .attempts are kept.
           update        Point every installed project at this copy of Datgly.
-          stats --project <folder>
-                        Usage counts, only numbers, to share at the end of a trial.
+          stats --project <folder> [--since <date>] [--until <date>] [--csv]
+                        Usage counts, only numbers, to share at the end of a trial. Dates such as
+                        2026-12-19 or 2026-12-19T18:30, in local time; --until is not included.
           list --project <folder>
                         Every record of the project.
           publish --project <folder> [--remote <name>] [--yes]
@@ -98,6 +100,8 @@ public static class DatglyCommandLine
         string? remote = null;
         string? language = null;
         var yes = false;
+        var csv = false;
+        DateTimeOffset? since = null, until = null;
         for (var i = 1; i < args.Length; i++)
         {
             switch (args[i])
@@ -120,6 +124,19 @@ public static class DatglyCommandLine
                     else if (args[i - 1] == "--remote") remote = value;
                     else language = value;
                     break;
+                case "--since":
+                case "--until":
+                    if (i + 1 >= args.Length || ParseDate(args[i + 1]) is not { } date)
+                    {
+                        error = $"error: {args[i]} needs a date such as 2026-12-19 or 2026-12-19T18:30.";
+                        return null;
+                    }
+                    if (args[i++] == "--since") since = date;
+                    else until = date;
+                    break;
+                case "--csv":
+                    csv = true;
+                    break;
                 case "--yes":
                     yes = true;
                     break;
@@ -132,6 +149,11 @@ public static class DatglyCommandLine
         if ((remote is not null || yes) && mode != RunMode.Publish)
         {
             error = "error: --remote and --yes only go with publish.";
+            return null;
+        }
+        if ((since is not null || until is not null || csv) && mode != RunMode.Stats)
+        {
+            error = "error: --since, --until and --csv only go with stats.";
             return null;
         }
         if (language is not null && mode != RunMode.Install)
@@ -160,8 +182,12 @@ public static class DatglyCommandLine
             error = $"error: project folder not found: {root}";
             return null;
         }
-        return new CommandLineOptions(mode, Path.GetFullPath(root), remote ?? "origin", yes, language);
+        return new CommandLineOptions(mode, Path.GetFullPath(root), remote ?? "origin", yes, language, since, until, csv);
     }
+
+    private static DateTimeOffset? ParseDate(string text) =>
+        DateTimeOffset.TryParseExact(text, ["yyyy-MM-dd", "yyyy-MM-ddTHH:mm", "yyyy-MM-dd HH:mm", "yyyy-MM-ddTHH:mm:ssK"],
+            System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.AssumeLocal, out var date) ? date : null;
 
     /// <summary>The version from the build (the release tag), without the commit that the SDK may append.</summary>
     public static string Version(System.Reflection.Assembly assembly)
@@ -191,9 +217,18 @@ public static class DatglyCommandLine
                     var remote = store.LoadRemote()
                         .GroupBy(r => r.Source!, StringComparer.OrdinalIgnoreCase)
                         .ToDictionary(g => g.Key, g => g.Count());
+                    bool InRange(DateTimeOffset time) => !(time < options.Since) && !(time >= options.Until);
+                    var rows = AttemptReport.Rows(
+                            store.LoadAll().Where(r => InRange(r.CreatedAt)).ToList(),
+                            new AttemptUsageLog(root, warnings).ReadAll().Where(u => InRange(u.Time)).ToList())
+                        .Concat(AttemptReport.RemoteRows(remote, AttemptFetcher.ReadLastFetch(store)));
+                    if (options.Csv)
+                    {
+                        output.WriteLine(AttemptReport.Csv(rows.Prepend(new StatRow("version", version))));
+                        return 0;
+                    }
                     output.WriteLine($"Datgly {version}");
-                    output.WriteLine(AttemptReport.Stats(store.LoadAll(), new AttemptUsageLog(root, warnings).ReadAll(),
-                        remote, AttemptFetcher.ReadLastFetch(store)));
+                    output.WriteLine(AttemptReport.Text(rows));
                     return 0;
 
                 case RunMode.Fetch:

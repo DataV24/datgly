@@ -8,8 +8,11 @@ namespace Datgly.Core;
 /// <summary>
 /// One line of .attempts/session-failures.jsonl. The signature is null when the output did not name the error;
 /// <paramref name="Generic"/> is true when it comes from codes alone (see <see cref="ErrorFingerprint"/>).
+/// <paramref name="Output"/> has the lines that name the error or, if there are none, the start of the output, to find out
+/// what the reader missed. <paramref name="Agent"/> is null for the main agent.
 /// </summary>
-public sealed record SessionFailure(string SessionId, DateTimeOffset Time, string? Signature, string Command, string Error, bool Generic = false);
+public sealed record SessionFailure(string SessionId, DateTimeOffset Time, string? Signature, string Command, string Error, bool Generic = false,
+    string? Output = null, string? Agent = null);
 
 /// <summary>One line of .attempts/session-reminders.jsonl: a Stop reminder already given for a signature.</summary>
 public sealed record SessionReminder(string SessionId, DateTimeOffset Time, string Signature);
@@ -31,6 +34,9 @@ public sealed class AttemptHook
     public const string OnlyWarnings = "[only warnings]";
     public const int MaxCommand = 120;
     public const int MaxErrorLine = 100;
+    public const int MaxOutput = 500;
+    /// <summary>A message about work that just ended often comes with the note about it: showing that note back is an echo.</summary>
+    public static readonly TimeSpan EchoWindow = TimeSpan.FromMinutes(5);
     public static readonly TimeSpan KeepFailures = TimeSpan.FromDays(7);
     /// <summary>For all the version commands together: Claude Code waits for the hook, and the README promises 2 seconds.</summary>
     public static readonly TimeSpan VersionLimit = TimeSpan.FromSeconds(1);
@@ -147,7 +153,8 @@ public sealed class AttemptHook
         if (input["is_interrupt"] is JsonValue v && v.TryGetValue<bool>(out var interrupted) && interrupted)
             return null;
 
-        var reading = ErrorReader.Read(Text(input, "error"));
+        var output = Text(input, "error");
+        var reading = ErrorReader.Read(output);
         if (reading.Clarity == ErrorClarity.Empty)
             return null;
 
@@ -160,11 +167,13 @@ public sealed class AttemptHook
             _ => reading.FirstLine,
         };
         var sessionId = Text(input, "session_id") ?? "";
+        var agent = Agent(input);
         var command = (input["tool_input"] as JsonObject) is { } toolInput ? Text(toolInput, "command") : null;
-        SaveFailure(new SessionFailure(sessionId, _now(), fingerprint?.Signature, Clean(command, MaxCommand), Clean(error, MaxErrorLine), fingerprint?.IsGeneric ?? false));
+        SaveFailure(new SessionFailure(sessionId, _now(), fingerprint?.Signature, Clean(command, MaxCommand), Clean(error, MaxErrorLine), fingerprint?.IsGeneric ?? false,
+            Clean(reading.Excerpt.Length > 0 ? reading.Excerpt : output, MaxOutput), agent));
 
         var found = fingerprint is null ? new SearchResult(AttemptSearch.NoResults, []) : Search(null, reading.Excerpt);
-        _usage.Record(FailureTool, error, found.Text, ok: true, sessionId, fingerprint?.Signature, found.Shown);
+        _usage.Record(FailureTool, error, found.Text, ok: true, new HookSource(sessionId, agent), fingerprint?.Signature, found.Shown);
         if (found.Text == AttemptSearch.NoResults)
             return null;
 
@@ -178,17 +187,24 @@ public sealed class AttemptHook
         if (string.IsNullOrWhiteSpace(prompt))
             return null;
 
-        var found = Search(prompt, null);
-        _usage.Record(PromptTool, Clean(prompt, MaxPromptLogged), found.Text, ok: true, Text(input, "session_id"), null, found.Shown);
+        var agent = Agent(input);
+        var origin = PromptOrigin.Of(prompt, agent);
+        var recent = _now() - EchoWindow;
+        var found = Search(prompt, null, r => !r.IsForeign && r.Record.CreatedAt > recent
+            && (origin != PromptOrigin.Person || prompt.Contains(r.Record.ShortId, StringComparison.OrdinalIgnoreCase)));
+        _usage.Record(PromptTool, Clean(prompt, MaxPromptLogged), found.Text, ok: true, new HookSource(Text(input, "session_id"), agent, origin), null, found.Shown);
         return found.Text == AttemptSearch.NoResults ? null : Context("UserPromptSubmit", PromptHeader, found.Text);
     }
 
-    private SearchResult Search(string? task, string? error)
+    private SearchResult Search(string? task, string? error, Func<SearchRecord, bool>? hide = null)
     {
         var all = _store.LoadForSearch();
         var environment = ProjectEnvironment.ReadFor(_store.ProjectRoot, all.Select(r => r.Record), VersionLimit);
-        return AttemptSearch.FindDetailed(all, task, error, environment, _store.ProjectRoot);
+        return AttemptSearch.FindDetailed(all, task, error, environment, _store.ProjectRoot, hide);
     }
+
+    /// <summary>agent_id comes only from a subagent or an in-process teammate. A teammate in its own pane has its own session.</summary>
+    private string? Agent(JsonObject input) => Text(input, "agent_id") is { Length: > 0 } id ? Clean(id, MaxErrorLine) : null;
 
     private static string Context(string eventName, string header, string found) => new JsonObject
     {
@@ -232,7 +248,7 @@ public sealed class AttemptHook
             "If it took 2 or more tries to fix, call mcp__datgly__log_attempt now: log the failed attempt and, " +
             "if a fix worked, also log it as worked with the concrete change in attempt (which file, what changed). Otherwise finish.";
         AppendLine(RemindersPath, new SessionReminder(sessionId, _now(), repeated.Last.Signature!));
-        _usage.Record(StopTool, repeated.Last.Error, reason, ok: true);
+        _usage.Record(StopTool, repeated.Last.Error, reason, ok: true, new HookSource(sessionId), repeated.Last.Signature, null);
 
         return new JsonObject { ["decision"] = "block", ["reason"] = reason }.ToJsonString();
     }

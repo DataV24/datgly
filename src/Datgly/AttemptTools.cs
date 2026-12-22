@@ -20,7 +20,7 @@ public sealed class AttemptTools(AttemptStore store, AttemptLogger logger, Attem
             if (string.IsNullOrWhiteSpace(task) && string.IsNullOrWhiteSpace(error))
                 throw new AttemptValidationException("Pass task, error or both.");
 
-            return new AttemptSearch(store).Find(task, error);
+            return new AttemptSearch(store).FindDetailed(task, error);
         });
     }
 
@@ -37,16 +37,16 @@ public sealed class AttemptTools(AttemptStore store, AttemptLogger logger, Attem
         [Description("8-char id of a record this retry failed again on.")] string? confirms = null,
         [Description("8-char id of a record this fix supersedes.")] string? replaces = null) =>
         Measured("log_attempt", goal, () =>
-            logger.Log(new LogRequest(goal, attempt, outcome, cause, conditions, files, error, confirms, replaces)));
+            new SearchResult(logger.Log(new LogRequest(goal, attempt, outcome, cause, conditions, files, error, confirms, replaces)), []));
 
     /// <summary>Runs a tool, records its usage, and turns rejections into MCP tool errors.</summary>
-    private string Measured(string tool, string? query, Func<string> run)
+    private string Measured(string tool, string? query, Func<SearchResult> run)
     {
         try
         {
             var response = run();
-            usage.Record(tool, query, response, ok: true);
-            return response;
+            usage.Record(tool, query, response.Text, ok: true, response.Shown);
+            return response.Text;
         }
         catch (AttemptValidationException ex)
         {

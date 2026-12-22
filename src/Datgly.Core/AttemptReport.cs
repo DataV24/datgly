@@ -19,51 +19,70 @@ public static class AttemptReport
         return string.Join('\n', lines);
     }
 
-    public static string Stats(IReadOnlyList<AttemptRecord> records, IReadOnlyList<UsageEntry> usage) =>
-        Stats(records, usage, new Dictionary<string, int>(), null);
+    public static string Stats(IReadOnlyList<AttemptRecord> records, IReadOnlyList<UsageEntry> usage) => Text(Rows(records, usage));
 
-    public static string Stats(IReadOnlyList<AttemptRecord> records, IReadOnlyList<UsageEntry> usage,
-        IReadOnlyDictionary<string, int> remoteBySource, DateTimeOffset? lastFetch)
+    public static string Text(IEnumerable<StatRow> rows) => string.Join('\n', rows.Select(r => r.ToText()));
+
+    public static string Csv(IEnumerable<StatRow> rows) => string.Join('\n', rows.SelectMany(r => r.ToCsv()).Prepend("metric,detail,value"));
+
+    /// <summary>What was fetched from others. Only numbers: source names can be URLs or people's names.</summary>
+    public static IEnumerable<StatRow> RemoteRows(IReadOnlyDictionary<string, int> remoteBySource, DateTimeOffset? lastFetch)
     {
-        // Only numbers: source names can be URLs or people's names.
-        var remote = remoteBySource.Count == 0
-            ? "0"
-            : $"{remoteBySource.Values.Sum()} ({remoteBySource.Count} {(remoteBySource.Count == 1 ? "source" : "sources")})";
-        var fetched = lastFetch is { } t ? t.UtcDateTime.ToString("yyyy-MM-dd HH:mm 'UTC'", CultureInfo.InvariantCulture) : "never";
-        return StatsCore(records, usage) + "\n" +
-            $"remote records: {remote}\n" +
-            $"last fetch: {fetched}";
+        yield return remoteBySource.Count == 0
+            ? new StatRow("remote records", 0)
+            : new StatRow("remote records", remoteBySource.Values.Sum(), ("sources", remoteBySource.Count));
+        yield return new StatRow("last fetch", lastFetch is { } t ? t.UtcDateTime.ToString("yyyy-MM-dd HH:mm 'UTC'", CultureInfo.InvariantCulture) : "never");
     }
 
-    private static string StatsCore(IReadOnlyList<AttemptRecord> records, IReadOnlyList<UsageEntry> usage)
+    public static List<StatRow> Rows(IReadOnlyList<AttemptRecord> records, IReadOnlyList<UsageEntry> usage)
     {
         int Count(AttemptOutcome o) => records.Count(r => r.Outcome == o);
         var finds = usage.Where(u => u.Tool == "find_attempts").ToList();
         var logs = usage.Where(u => u.Tool == "log_attempt").ToList();
-        var tools = usage.Where(u => u.Tool is not (AttemptHook.FailureTool or AttemptHook.StopTool or AttemptHook.PromptTool)).ToList();
+        var tools = usage.Where(u => !IsHook(u)).ToList();
         var average = tools.Count == 0 ? 0 : tools.Average(u => u.ResponseChars);
 
         // Output with no error in it, or with warnings only, says nothing about how often Datgly could have helped.
         var failed = usage.Where(u => u.Tool == AttemptHook.FailureTool).ToLookup(u => u.Query is AttemptHook.NoClearError or AttemptHook.OnlyWarnings);
         var failures = failed[false].ToList();
+        var byAgents = failures.Where(f => f.Agent is not null).ToList();
         var reminders = usage.Where(u => u.Tool == AttemptHook.StopTool).ToList();
         var prompts = usage.Where(u => u.Tool == AttemptHook.PromptTool).ToList();
-        // usage.jsonl has no session, so a reminder counts as answered when a log_attempt follows within 30 minutes.
+        // log_attempt has no session, so a reminder counts as answered when one follows within 30 minutes.
         var answered = reminders.Count(r => logs.Any(l => l.Ok && l.Time >= r.Time && l.Time <= r.Time + ReminderWindow));
+        var shown = usage.SelectMany(u => u.Shown ?? []).Where(s => s.Status is not null).ToList();
+        int Status(string status) => shown.Count(s => s.Status == status);
+        var warnings = Warnings(usage);
+        var unwarned = Unwarned(usage);
 
-        return string.Join('\n',
-            $"records: {records.Count} (worked {Count(AttemptOutcome.Worked)}, partial {Count(AttemptOutcome.Partial)}, failed {Count(AttemptOutcome.Failed)})",
-            $"find_attempts calls: {finds.Count} (with results: {finds.Count(f => f.Ok && f.Results > 0)})",
-            $"log_attempt calls: {logs.Count}",
-            $"rejections: {tools.Count(u => !u.Ok)}",
-            $"average responseChars: {average.ToString("0.0", CultureInfo.InvariantCulture)}",
-            $"hook prompts seen: {prompts.Count} (with results: {prompts.Count(p => p.Results > 0)})",
-            $"hook failures seen: {failures.Count} (with results: {failures.Count(f => f.Results > 0)})",
-            $"failed commands without a clear error: {failed[true].Count()} (only warnings: {failed[true].Count(f => f.Query == AttemptHook.OnlyWarnings)})",
-            $"stop reminders: {reminders.Count} (followed by log_attempt: {answered})",
-            WarningLine(usage),
-            UnwarnedLine(usage),
-            $"records shown more than once: {ShownMoreThanOnce(usage)}");
+        return
+        [
+            new("records", records.Count, ("worked", Count(AttemptOutcome.Worked)), ("partial", Count(AttemptOutcome.Partial)), ("failed", Count(AttemptOutcome.Failed))),
+            new("find_attempts calls", finds.Count, ("with results", finds.Count(f => f.Ok && f.Results > 0))),
+            new("log_attempt calls", logs.Count),
+            new("rejections", tools.Count(u => !u.Ok)),
+            new("average responseChars", average.ToString("0.0", CultureInfo.InvariantCulture)),
+            new("records shown", shown.Count, [.. new[] { ShownRecord.Valid, ShownRecord.Changed, ShownRecord.NotMeasured, ShownRecord.NoCheck }.Select(s => (s, Status(s)))]),
+            new("hook prompts seen", prompts.Count, ("with results", prompts.Count(p => p.Results > 0))),
+            ByOrigin("hook prompts by origin", prompts),
+            ByOrigin("hook prompts with results by origin", prompts.Where(p => p.Results > 0).ToList()),
+            new("hook failures seen", failures.Count, ("with results", failures.Count(f => f.Results > 0))),
+            new("hook failures of subagents and teammates", byAgents.Count, ("agents", byAgents.Select(f => (f.Session, f.Agent)).Distinct().Count())),
+            new("failed commands without a clear error", failed[true].Count(), ("only warnings", failed[true].Count(f => f.Query == AttemptHook.OnlyWarnings))),
+            new("stop reminders", reminders.Count, ("followed by log_attempt", answered)),
+            new("hook warnings", warnings.Total, ("did not prevent the failure", warnings.FailedAgain), ("no repeat", warnings.NoRepeat), ("no signal", warnings.NoSignal)),
+            new("failures without warning", unwarned.Total, ("repeated later", unwarned.RepeatedLater)),
+            new("records shown more than once", ShownMoreThanOnce(usage)),
+        ];
+    }
+
+    private static bool IsHook(UsageEntry u) => u.Tool is AttemptHook.FailureTool or AttemptHook.StopTool or AttemptHook.PromptTool;
+
+    /// <summary>Lines written before the origin was kept are told apart by the start of the prompt.</summary>
+    private static StatRow ByOrigin(string name, List<UsageEntry> prompts)
+    {
+        var origins = prompts.CountBy(p => p.Origin ?? PromptOrigin.Of(p.Query, p.Agent)).ToDictionary();
+        return new StatRow(name, prompts.Count, [.. PromptOrigin.All.Select(o => (o, origins.GetValueOrDefault(o)))]);
     }
 
     public sealed record WarningCounts(int Total, int FailedAgain, int NoRepeat, int NoSignal);
@@ -76,7 +95,7 @@ public static class AttemptReport
     public static WarningCounts Warnings(IReadOnlyList<UsageEntry> usage)
     {
         var firstShown = new Dictionary<(string Session, string Id), (DateTimeOffset Time, string? Signature)>();
-        foreach (var u in usage.Where(u => u.Shown is { Count: > 0 }).OrderBy(u => u.Time))
+        foreach (var u in usage.Where(u => IsHook(u) && u.Shown is { Count: > 0 }).OrderBy(u => u.Time))
             foreach (var s in u.Shown!)
                 firstShown.TryAdd((u.Session ?? "", s.Id), (u.Time, s.Signature));
 
@@ -95,12 +114,6 @@ public static class AttemptReport
                 noRepeat++;
         }
         return new WarningCounts(firstShown.Count, failedAgain, noRepeat, noSignal);
-    }
-
-    private static string WarningLine(IReadOnlyList<UsageEntry> usage)
-    {
-        var w = Warnings(usage);
-        return $"hook warnings: {w.Total} (did not prevent the failure: {w.FailedAgain}, no repeat: {w.NoRepeat}, no signal: {w.NoSignal})";
     }
 
     public sealed record UnwarnedCounts(int Total, int RepeatedLater);
@@ -137,15 +150,9 @@ public static class AttemptReport
         return new UnwarnedCounts(firstUnwarned.Count, repeated);
     }
 
-    private static string UnwarnedLine(IReadOnlyList<UsageEntry> usage)
-    {
-        var u = Unwarned(usage);
-        return $"failures without warning: {u.Total} (repeated later: {u.RepeatedLater})";
-    }
-
     /// <summary>Records that hooks showed in more than one hook call.</summary>
     public static int ShownMoreThanOnce(IReadOnlyList<UsageEntry> usage) =>
-        usage.Where(u => u.Shown is { Count: > 0 })
+        usage.Where(u => IsHook(u) && u.Shown is { Count: > 0 })
             .SelectMany(u => u.Shown!.Select(s => s.Id).Distinct(StringComparer.OrdinalIgnoreCase))
             .GroupBy(id => id, StringComparer.OrdinalIgnoreCase)
             .Count(g => g.Count() > 1);

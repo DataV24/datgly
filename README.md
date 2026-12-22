@@ -42,6 +42,7 @@ When a record is shown, its versions are compared with your project's current on
 - `CHANGED (Package 9.0.4->10.0.1)`: something changed since, so it can be retried.
 - `VERSION NOT MEASURED (@sdk)`: the command that gives that version did not answer in time, so whether it changed is unknown.
 - `VALID (no version check)`: the record names no packages.
+- `other cause: ...`: another record has the same attempt and result but explains it differently.
 - `1 report`: a FAILED or PARTIAL line backed by a single record. `x3` means three records agree.
 - A WORKED line ends with `Try the WORKED fix first; do not reproduce the failure.`, or with `Apply the WORKED fix directly; do not reproduce the failure first.` when 2 or more records back it or it was confirmed.
 - `file gone: Name.cs` or `file changed: Name.cs`: a file the record names was deleted, or more than half of its lines changed since the record's commit, according to git. Only a note: it does not change `VALID` or `CHANGED`. Without git or a commit there is no note.
@@ -73,7 +74,7 @@ There are exactly two MCP tools:
 
 Three Claude Code hooks make the memory work without the agent having to remember to ask:
 
-- **Search when a prompt is sent** (`UserPromptSubmit`). The prompt text is searched like `find_attempts`. Matching lines are added to the context; if there are none, nothing is printed and no turn is spent.
+- **Search when a prompt is sent** (`UserPromptSubmit`). The prompt text is searched like `find_attempts`. Matching lines are added to the context; if there are none, nothing is printed and no turn is spent. A record less than 5 minutes old is not shown for a message from another agent, or for a prompt that names its id: it would only echo what was just written.
 - **Warning when a command fails** (`PostToolUseFailure`, Bash and PowerShell only). The lines of the output that name the error are turned into a signature and searched. If an earlier attempt matches, the agent sees it right away. Windows PowerShell's wrapping is removed first. Output that names no error (a file list, only warnings, a bare "Some tests failed.") gets no signature and no search.
 - **Reminder when finishing** (`Stop`). If the same error, clearly named, appeared 2 or more times in a session and nothing was logged after it, the agent is asked once to record what it learned. Only the agent logs, because only the agent knows the cause.
 
@@ -149,7 +150,7 @@ To check the download: `curl -LO https://github.com/DataV24/datgly/releases/late
 | `datgly install --project <folder> [--language <code>]` | Install in a project. |
 | `datgly uninstall --project <folder>` | Undo the install; `.attempts/` stays. |
 | `datgly update` | Point every installed project at this copy of Datgly. |
-| `datgly stats --project <folder>` | Usage counts. Only numbers, never the text of searches or records. |
+| `datgly stats --project <folder> [--since <date>] [--until <date>] [--csv]` | Usage counts. Only numbers, never the text of searches or records. Dates such as `2026-12-19` or `2026-12-19T18:30` are local time, and `--until` is not included. |
 | `datgly list --project <folder>` | Every record of the project. |
 | `datgly publish --project <folder> [--remote <name>] [--yes]` | Share the records on the `attempts` branch. |
 | `datgly fetch --project <folder>` | Read the records of the sources in `.attempts/sources.json`. |
@@ -160,6 +161,8 @@ To check the download: `curl -LO https://github.com/DataV24/datgly/releases/late
 Without arguments, or with an unknown one, it prints the help and exits with 1.
 
 `stats` starts with the version of Datgly. It also says whether the hooks' warnings help. Each record a hook showed in a session counts once: `did not prevent the failure` if a command in the same session later failed with the record's error signature, `no repeat` if it did not (a session still open counts here until then), and `no signal` if the record has no signature. `failed commands without a clear error` are the ones whose output named no error, or only warnings; `hook failures seen` leaves them out. For comparison, `failures without warning` counts the shell failures that got no warning (each signature once per session) and how many of them came back later in the same session anyway. It also counts the records shown more than once.
+
+`records shown` splits what the hooks and `find_attempts` returned by the status of each line. `hook prompts by origin` separates what a person typed from messages of teammates, of other sessions and of Claude Code itself; Claude Code does not mark them, so Datgly goes by how the text starts. `hook failures of subagents and teammates` counts the failures outside the main agent and how many agents had them.
 
 ## Build from source
 
