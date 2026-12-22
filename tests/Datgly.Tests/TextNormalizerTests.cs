@@ -65,7 +65,7 @@ public class TextNormalizerTests
     }
 
     [Theory]
-    [InlineData("La búsqueda de la canción falló por la configuración", "busque cancio config fallo")]
+    [InlineData("La búsqueda de la canción falló por la configuración", "cancio fail search settin")]
     [InlineData("A informação não foi encontrada na conexão", "conexa encont inform")]
     [InlineData("Le garçon a trouvé l'hôpital près de la fenêtre", "fenetr garcon hopita pres trouve")]
     [InlineData("Die Größe der Straße überprüfen für Fußgänger", "fußgan große straße uberpr")]

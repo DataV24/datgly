@@ -19,7 +19,10 @@ public sealed record SourceInfo(string? Commit, string Author);
 
 public sealed class AttemptLogger(AttemptStore store, Func<string, SourceInfo> readSource, string? homePath = null)
 {
-    /// <summary>Validates, measures, filters and saves. Returns "logged xxxxxxxx".</summary>
+    /// <summary>
+    /// Validates, measures, filters and saves. Returns "logged xxxxxxxx" and, if one of my records about something else
+    /// than this error looks like it, a second line that names it.
+    /// </summary>
     public string Log(LogRequest request)
     {
         var outcome = ParseOutcome(request.Outcome);
@@ -53,12 +56,23 @@ public sealed class AttemptLogger(AttemptStore store, Func<string, SourceInfo> r
         };
 
         RejectKnown(record);
+        var similar = Similar(record);
 
         store.Save(record);
         // The Stop hook compares this time with the session's repeated failures.
         AttemptHook.WriteLastLog(store, record.CreatedAt);
-        return $"logged {record.ShortId}";
+        return $"logged {record.ShortId}" + (similar is null ? "" :
+            $"\nsimilar to [{similar.ShortId}] {similar.Attempt}\nIf both say the same, use that id in replaces or confirms next time.");
     }
+
+    /// <summary>
+    /// A failed attempt and its fix are meant to look alike, and so are several attempts at one goal: only a record with
+    /// the same outcome and a goal in other words counts.
+    /// </summary>
+    private AttemptRecord? Similar(AttemptRecord record) =>
+        record.Confirms is not null || record.Replaces is not null ? null
+            : AttemptSearch.MostSimilar(record, AttemptSearch.Current(store.LoadAll())
+                .Where(r => r.Outcome == record.Outcome && TextNormalizer.Normalize(r.Goal) != TextNormalizer.Normalize(record.Goal)));
 
     /// <summary>
     /// Only my records count: a fetched one must not stop me from logging. A record that this one replaces,

@@ -482,10 +482,17 @@ public sealed partial class Installer(DatglyPaths paths, IClaudeCli claude, Text
             });
             TrackedFiles.WriteOurs(entry.Settings, settingsPath, latin.GetBytes(text));
             Say($"Updated {count} hook command(s) in {settingsPath}", $"Actualicé {count} comando(s) de hooks en {settingsPath}");
-            if (count < 3)
+            var settings = count < Settings.HookEvents.Length ? Settings.Read(settingsPath) : null;
+            if (settings is not null && Settings.LacksOnlyNewHooks(settings))
             {
-                Warn($"expected 3 hook commands (UserPromptSubmit, PostToolUseFailure and Stop); run datgly install --project \"{directory}\".",
-                    $"esperaba 3 comandos de hooks (UserPromptSubmit, PostToolUseFailure y Stop); corre datgly install --project \"{directory}\".");
+                Settings.AddOurHooks(settings, exe, directory);
+                TrackedFiles.WriteOurs(entry.Settings, settingsPath, Settings.ToBytes(settings));
+                Say($"Added the hooks that are new in this version to {settingsPath}", $"Agregué a {settingsPath} los hooks nuevos de esta versión");
+            }
+            else if (count < Settings.HookEvents.Length)
+            {
+                Warn($"expected {Settings.HookEvents.Length} hook commands ({string.Join(", ", Settings.HookEvents)}); run datgly install --project \"{directory}\".",
+                    $"esperaba {Settings.HookEvents.Length} comandos de hooks ({string.Join(", ", Settings.HookEvents)}); corre datgly install --project \"{directory}\".");
                 ok = false;
             }
         }

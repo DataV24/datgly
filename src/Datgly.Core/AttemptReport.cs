@@ -47,6 +47,7 @@ public static class AttemptReport
         var failures = failed[false].ToList();
         var byAgents = failures.Where(f => f.Agent is not null).ToList();
         var reminders = usage.Where(u => u.Tool == AttemptHook.StopTool).ToList();
+        var starts = usage.Where(u => u.Tool == AttemptHook.StartTool).ToList();
         var prompts = usage.Where(u => u.Tool == AttemptHook.PromptTool).ToList();
         // log_attempt has no session, so a reminder counts as answered when one follows within 30 minutes.
         var answered = reminders.Count(r => logs.Any(l => l.Ok && l.Time >= r.Time && l.Time <= r.Time + ReminderWindow));
@@ -63,6 +64,7 @@ public static class AttemptReport
             new("rejections", tools.Count(u => !u.Ok)),
             new("average responseChars", average.ToString("0.0", CultureInfo.InvariantCulture)),
             new("records shown", shown.Count, [.. new[] { ShownRecord.Valid, ShownRecord.Changed, ShownRecord.NotMeasured, ShownRecord.NoCheck }.Select(s => (s, Status(s)))]),
+            new("hook starts seen", starts.Count, ("with notes", starts.Count(s => s.Results > 0))),
             new("hook prompts seen", prompts.Count, ("with results", prompts.Count(p => p.Results > 0))),
             ByOrigin("hook prompts by origin", prompts),
             ByOrigin("hook prompts with results by origin", prompts.Where(p => p.Results > 0).ToList()),
@@ -76,7 +78,7 @@ public static class AttemptReport
         ];
     }
 
-    private static bool IsHook(UsageEntry u) => u.Tool is AttemptHook.FailureTool or AttemptHook.StopTool or AttemptHook.PromptTool;
+    private static bool IsHook(UsageEntry u) => u.Tool is AttemptHook.FailureTool or AttemptHook.StopTool or AttemptHook.PromptTool or AttemptHook.StartTool;
 
     /// <summary>Lines written before the origin was kept are told apart by the start of the prompt.</summary>
     private static StatRow ByOrigin(string name, List<UsageEntry> prompts)

@@ -23,8 +23,15 @@ public static class RuleText
         "use them. Call mcp__datgly__find_attempts only to search for something",
         "specific. If something took 2 or more tries, call",
         "mcp__datgly__log_attempt when done. If they are not in your tool",
-        "list, load them with tool search by name.",
+        "list, load them with tool search by name. When you start a task that",
+        "did not come in the user's message (from a task list or another",
+        "agent), call mcp__datgly__find_attempts with that task first.",
     ];
+
+    /// <summary>The rule up to 0.3.1: a project that has it written by hand still has a rule.</summary>
+    private const string EarlierRule = "Lines from Datgly about earlier attempts may appear in your context: use them. "
+        + "Call mcp__datgly__find_attempts only to search for something specific. If something took 2 or more tries, call "
+        + "mcp__datgly__log_attempt when done. If they are not in your tool list, load them with tool search by name.";
 
     /// <summary>
     /// During the user test: hook lines reach Claude but not the screen, so testers could not tell whether a note
@@ -53,7 +60,8 @@ public static class RuleText
 
     /// <summary>True if the text has the block, or the rule written by hand.</summary>
     public static bool HasRule(string text) =>
-        text.Contains(Start) || Regex.Replace(text, @"\s+", " ").Contains(string.Join(' ', Rule));
+        // Rule starts with the earlier rule, so this finds both.
+        text.Contains(Start) || Regex.Replace(text, @"\s+", " ").Contains(EarlierRule);
 
     /// <summary>True if an instruction file that Claude Code already reads has the rule written by hand.</summary>
     public static bool RuleElsewhere(string directory)

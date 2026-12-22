@@ -87,7 +87,7 @@ Las herramientas MCP funcionan con cualquier cliente MCP que levante un servidor
 - se copia a `%USERPROFILE%\.datgly\bin\<versión>\datgly.exe` (`~/.datgly/bin/<versión>/datgly` en Linux) y registra esa copia, así puedes mover o borrar el .exe que descargaste. Si ya hay otra compilación distinta con la misma versión, usa `bin\<versión>-<hash>\`;
 - registra el servidor MCP `datgly` con alcance local (`claude mcp add`, corrido desde la carpeta del proyecto) y `serve --project <tu proyecto>`;
 - si no encuentra `claude` en el `PATH`, por ejemplo en alguien que solo usa la app de escritorio, escribe el servidor en `.mcp.json` del proyecto y lo aprueba en `.claude/settings.local.json` con `enabledMcpjsonServers`, así Claude Code no pregunta. Si igual pide aprobar el servidor `datgly` la primera vez, apruébalo; si aparece como pendiente de aprobación, abre `claude` una vez en esa carpeta. Si el `.mcp.json` del proyecto está en git, se detiene sin cambiar nada, porque es un archivo compartido;
-- agrega los tres hooks a `.claude/settings.local.json` sin borrar lo que ya tenga;
+- agrega los hooks a `.claude/settings.local.json` sin borrar lo que ya tenga;
 - agrega `.attempts/`, `.claude/settings.local.json`, `CLAUDE.local.md` (y `.mcp.json` si lo escribió) a `.git/info/exclude`, sin tocar tu `.gitignore`;
 - guarda el idioma de los registros en `.attempts/config.json`: `--language es` (por defecto `en`; si no lo pasas al reinstalar, se conserva). Usa el idioma en que escribes los pedidos. Con `es` también imprime sus mensajes en español;
 - escribe la regla de uso, que nombra ese idioma, en `CLAUDE.local.md`, entre `<!-- datgly:start -->` y `<!-- datgly:end -->`. Si el `CLAUDE.md` del proyecto ya tiene la regla escrita a mano, el bloque solo nombra el idioma;
@@ -188,11 +188,16 @@ Al subir una etiqueta como `v0.1.0`, [`.github/workflows/release.yml`](../.githu
 
 ## Consultas automáticas
 
-Una regla en el archivo de instrucciones depende de que el agente se acuerde. Con tres hooks de Claude Code, la consulta y el recordatorio pasan solos. Los tres llaman al mismo .exe con `datgly hook`: lee el evento por stdin, no levanta MCP, responde en menos de 2 segundos y siempre sale con código 0. Si algo falla, avisa por stderr y no escribe nada en stdout, así que un error del hook nunca frena a Claude Code. Los hooks nunca registran intentos: `log_attempt` lo sigue llamando el agente, porque solo él sabe la causa.
+Una regla en el archivo de instrucciones depende de que el agente se acuerde. Con los hooks de Claude Code, la consulta y el recordatorio pasan solos. Todos llaman al mismo .exe con `datgly hook`: lee el evento por stdin, no levanta MCP, responde en menos de 2 segundos y siempre sale con código 0. Si algo falla, avisa por stderr y no escribe nada en stdout, así que un error del hook nunca frena a Claude Code. Los hooks nunca registran intentos: `log_attempt` lo sigue llamando el agente, porque solo él sabe la causa.
 
-- **UserPromptSubmit**: al enviar un prompt, busca con su texto igual que `find_attempts` con `task`. Si encuentra algo, lo agrega como contexto bajo `Datgly found previous attempts for this task (quoted notes: ...):`; si no, no imprime nada, así que no se gasta un turno en consultar cuando no hay nada. Un registro de menos de 5 minutos no se muestra ante un mensaje de otro agente, ni ante un pedido que nombra su id: solo repetiría lo que se acaba de escribir. La búsqueda compara palabras: un registro en inglés no coincide con un prompt en español salvo por nombres o palabras parecidas.
+- **SessionStart** y **SubagentStart**: al abrir una sesión o un subagente, muestran hasta 3 notas tuyas sobre el equipo: las que no nombran archivos y dependen solo de `@os` o de la versión de un lenguaje, como "python no está instalado aquí". Sirven para cualquier tarea, pero el primer pedido casi nunca las nombra. Una sesión retomada (`resume`, `fork`) ya las tiene, así que no se repiten.
+- **UserPromptSubmit**: al enviar un prompt, busca con su texto igual que `find_attempts` con `task`. Si encuentra algo, lo agrega como contexto bajo `Datgly found previous attempts for this task (quoted notes: ...):`; si no, no imprime nada, así que no se gasta un turno en consultar cuando no hay nada. Un registro de menos de 5 minutos no se muestra ante un mensaje de otro agente, ni ante un pedido que nombra su id: solo repetiría lo que se acaba de escribir. La búsqueda compara palabras. Una lista corta de palabras comunes de programación permite que un pedido en español encuentre un registro en inglés y al revés, aunque no siempre.
 - **PostToolUseFailure** (solo `Bash` y `PowerShell`): cuando un comando falla, toma las líneas de la salida que nombran el error (primero las que tienen formato de error, como `error CS0246:`; si no hay, las que dicen error, failed, not found...; sin `Exit code N` ni lo que agrega Windows PowerShell), calcula la firma y busca igual que `find_attempts`. Si encuentra algo, se lo pasa a Claude como contexto, con la línea `Datgly found previous attempts for this error (quoted notes: ...):` y las líneas de `find_attempts`. Si no hay nada, no imprime nada y no gasta tokens. Si la salida no nombra ningún error (una lista de archivos, solo advertencias, un simple `Some tests failed.`), no hay firma ni búsqueda. Además guarda la falla en `.attempts/session-failures.jsonl` (sesión, hora, firma, primera línea del error, o `[no clear error]` u `[only warnings]`, hasta 500 caracteres del error o, si no hay uno claro, del principio de la salida, el agente si no es el principal, y el comando recortado a 120 caracteres, o `[hidden]` si parece un secreto) y borra las entradas de más de 7 días.
 - **Stop**: si en la sesión la misma firma apareció 2 o más veces (una firma hecha solo de códigos, como CS1002, cuenta si también se repiten el archivo y el texto) y no hubo un `log_attempt` después de la última repetición (`log_attempt` anota su hora en `.attempts/last-log`), le pide a Claude que no se detenga todavía y que registre el intento si le costó 2 o más intentos. No lo pide si un registro propio `WORKED` que sigue siendo válido ya tiene esa firma; si solo hay fallos, sigue pidiendo el arreglo. Lo pide una sola vez por firma y sesión (queda anotado en `.attempts/session-reminders.jsonl`), y nunca cuando Claude ya sigue por un hook de Stop (`stop_hook_active`).
+
+Una tarea que no viene en tu mensaje, como la que un agente toma de una lista compartida, no dispara ningún hook con su texto. Para esas, la regla de uso le pide al agente que llame a `find_attempts`. `datgly update` agrega los hooks nuevos, pero la regla nueva se escribe al correr otra vez `datgly install`.
+
+Cuando un registro nuevo se parece a uno tuyo con otro objetivo, `log_attempt` lo guarda igual y nombra el anterior, para que el agente use `replaces` o `confirms` la próxima vez.
 
 ### Configurarlos
 
@@ -201,6 +206,16 @@ Van en `.claude/settings.local.json` del proyecto, no en `settings.json`, porque
 ```json
 {
   "hooks": {
+    "SessionStart": [
+      { "hooks": [{ "type": "command",
+                    "command": "C:\\Users\\<tú>\\.datgly\\bin\\<versión>\\datgly.exe",
+                    "args": ["hook", "--project", "C:\\ruta\\a\\tu\\proyecto"], "timeout": 5 }] }
+    ],
+    "SubagentStart": [
+      { "hooks": [{ "type": "command",
+                    "command": "C:\\Users\\<tú>\\.datgly\\bin\\<versión>\\datgly.exe",
+                    "args": ["hook", "--project", "C:\\ruta\\a\\tu\\proyecto"], "timeout": 5 }] }
+    ],
     "UserPromptSubmit": [
       { "hooks": [{ "type": "command",
                     "command": "C:\\Users\\<tú>\\.datgly\\bin\\<versión>\\datgly.exe",
@@ -225,7 +240,7 @@ Abre una sesión nueva de Claude Code para que los cargue, y revisa con `/hooks`
 
 ### Quitarlos
 
-Borra las entradas `UserPromptSubmit`, `PostToolUseFailure` y `Stop` de `.claude/settings.local.json` (o el archivo entero si no tiene nada más) y abre una sesión nueva. Para apagarlos solo un rato sin borrarlos, agrega `"disableAllHooks": true` a ese mismo archivo. Los archivos `.attempts/session-failures.jsonl`, `.attempts/session-reminders.jsonl` y `.attempts/last-log` se pueden borrar cuando quieras.
+Borra las entradas `SessionStart`, `SubagentStart`, `UserPromptSubmit`, `PostToolUseFailure` y `Stop` de `.claude/settings.local.json` (o el archivo entero si no tiene nada más) y abre una sesión nueva. Para apagarlos solo un rato sin borrarlos, agrega `"disableAllHooks": true` a ese mismo archivo. Los archivos `.attempts/session-failures.jsonl`, `.attempts/session-reminders.jsonl` y `.attempts/last-log` se pueden borrar cuando quieras.
 
 ## Compartir con otra persona
 
@@ -299,7 +314,9 @@ Lines from Datgly about earlier attempts may appear in your context:
 use them. Call mcp__datgly__find_attempts only to search for something
 specific. If something took 2 or more tries, call
 mcp__datgly__log_attempt when done. If they are not in your tool
-list, load them with tool search by name.
+list, load them with tool search by name. When you start a task that
+did not come in the user's message (from a task list or another
+agent), call mcp__datgly__find_attempts with that task first.
 For Datgly, write goal, attempt, cause and search text in English.
 Never translate error messages.
 ```

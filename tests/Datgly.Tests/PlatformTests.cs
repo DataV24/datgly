@@ -66,7 +66,7 @@ public class PlatformTests
         Assert.Equal(0, s.Install(p));
         Assert.Contains(' ', s.InstalledExe);
         var hooks = Hooks(p).ToList();
-        Assert.Equal(3, hooks.Count);
+        Assert.Equal(Settings.HookEvents.Length, hooks.Count);
         foreach (var hook in hooks)
         {
             // Exec form: Claude Code runs command directly with args, without a shell, so nothing is quoted.
@@ -115,7 +115,7 @@ public class PlatformTests
         Assert.Equal(0, s.Update(download));
 
         var commands = Hooks(p).Select(h => h["command"]!.GetValue<string>()).ToList();
-        Assert.Equal(3, commands.Count(c => c == s.InstalledExe));
+        Assert.Equal(Settings.HookEvents.Length, commands.Count(c => c == s.InstalledExe));
         Assert.EndsWith("/2.0.0/datgly", s.InstalledExe);
         Assert.Contains("/usr/local/bin/notdatgly", commands);
         Assert.Contains("/opt/datgly/run", commands);
@@ -123,7 +123,7 @@ public class PlatformTests
         Assert.DoesNotContain(v1, commands);
         Assert.Equal(s.InstalledExe, s.Claude.Get(p, "datgly")!.Value.Command);
         Assert.True(File.GetUnixFileMode(s.InstalledExe).HasFlag(UnixFileMode.UserExecute));
-        Assert.Contains("Updated 3 hook command(s)", s.Output);
+        Assert.Contains($"Updated {Settings.HookEvents.Length} hook command(s)", s.Output);
     }
 
     [FactOn("linux")]

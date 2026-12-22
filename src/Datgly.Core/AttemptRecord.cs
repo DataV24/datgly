@@ -29,6 +29,16 @@ public sealed record AttemptRecord
     [JsonIgnore]
     public string ShortId => Id.Length <= 8 ? Id : Id[^8..];
 
+    /// <summary>
+    /// About the computer and not about this code: it names no file, and its conditions are only the system or a language
+    /// (@os, @sdk, @node...). These notes are shown when a session starts.
+    /// </summary>
+    [JsonIgnore]
+    public bool IsAboutTheSetup =>
+        Files.Count == 0 && Conditions.Count > 0
+        && Conditions.Keys.All(k => k.Equals(ProjectEnvironment.OsKey, StringComparison.OrdinalIgnoreCase)
+            || ProjectEnvironment.LanguageKeys.Contains(k, StringComparer.OrdinalIgnoreCase));
+
     /// <summary>Throws <see cref="AttemptValidationException"/> naming the first field over its limit.</summary>
     public void Validate()
     {

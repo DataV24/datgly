@@ -27,6 +27,8 @@ public sealed class AttemptHook
     public const string StopTool = "hook-stop";
     public const string PromptTool = "hook-prompt";
     public const string PromptHeader = "Datgly found previous attempts for this task " + AttemptSearch.DataNotice + ":";
+    public const string StartTool = "hook-start";
+    public const string StartHeader = "Datgly notes about this computer and setup " + AttemptSearch.DataNotice + ":";
     public const int MaxPromptLogged = 120;
     public const string ContextHeader = "Datgly found previous attempts for this error " + AttemptSearch.DataNotice + ":";
     public const string Hidden = "[hidden]";
@@ -130,6 +132,7 @@ public sealed class AttemptHook
                 "PostToolUseFailure" => OnFailure(input),
                 "Stop" => OnStop(input),
                 "UserPromptSubmit" => OnPrompt(input),
+                "SessionStart" or "SubagentStart" => OnStart(input),
                 var other => Ignore($"datgly hook: event '{other}' is not handled; ignored."),
             };
         }
@@ -194,6 +197,24 @@ public sealed class AttemptHook
             && (origin != PromptOrigin.Person || prompt.Contains(r.Record.ShortId, StringComparison.OrdinalIgnoreCase)));
         _usage.Record(PromptTool, Clean(prompt, MaxPromptLogged), found.Text, ok: true, new HookSource(Text(input, "session_id"), agent, origin), null, found.Shown);
         return found.Text == AttemptSearch.NoResults ? null : Context("UserPromptSubmit", PromptHeader, found.Text);
+    }
+
+    /// <summary>
+    /// Notes about the computer (a missing tool, line endings) apply to any task, but the first prompt rarely names them.
+    /// A resumed or forked session already has them in its transcript. A subagent starts with an empty context.
+    /// </summary>
+    private string? OnStart(JsonObject input)
+    {
+        var name = Text(input, "hook_event_name")!;
+        if (Text(input, "source") is "resume" or "fork")
+            return null;
+
+        var notes = AttemptSearch.Current(_store.LoadAll()).Where(r => r.IsAboutTheSetup).ToList();
+        var found = notes.Count == 0
+            ? new SearchResult(AttemptSearch.NoResults, [])
+            : AttemptSearch.Setup(notes, ProjectEnvironment.ReadFor(_store.ProjectRoot, notes, VersionLimit));
+        _usage.Record(StartTool, name, found.Text, ok: true, new HookSource(Text(input, "session_id"), Agent(input)), null, found.Shown);
+        return found.Text == AttemptSearch.NoResults ? null : Context(name, StartHeader, found.Text);
     }
 
     private SearchResult Search(string? task, string? error, Func<SearchRecord, bool>? hide = null)

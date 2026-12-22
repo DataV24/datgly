@@ -14,7 +14,10 @@ public static class Settings
     public static string ExeName => OperatingSystem.IsWindows() ? WindowsExeName : UnixExeName;
     public const string LegacyServerName = "attempts";
     public const string LegacyExeName = "AttemptMemory.Server.exe";
-    public static readonly string[] HookEvents = ["UserPromptSubmit", "PostToolUseFailure", "Stop"];
+    public static readonly string[] HookEvents = ["SessionStart", "SubagentStart", "UserPromptSubmit", "PostToolUseFailure", "Stop"];
+
+    /// <summary>The events that versions up to 0.3.1 did not have: update adds them to a project installed before.</summary>
+    private static readonly string[] NewHookEvents = ["SessionStart", "SubagentStart"];
 
     private static readonly JsonSerializerOptions Pretty = new()
     {
@@ -81,11 +84,19 @@ public static class Settings
 
     public static bool HasOurHooks(JsonObject settings) => AllHooks(settings).Any(IsOurHook);
 
+    /// <summary>True if the only hooks missing are the ones an earlier version did not have, not ones the user took out.</summary>
+    public static bool LacksOnlyNewHooks(JsonObject settings)
+    {
+        var missing = HookEvents.Where(e => settings["hooks"]?[e] is not JsonArray groups
+            || !groups.SelectMany(g => g?["hooks"] is JsonArray list ? list : []).Any(IsOurHook)).ToList();
+        return missing.Count > 0 && missing.All(NewHookEvents.Contains);
+    }
+
     public static bool HasLegacyHooks(JsonObject settings) => AllHooks(settings).Any(IsLegacyHook);
 
     private static JsonArray HookArgs(string directory) => ["hook", "--project", directory];
 
-    /// <summary>Adds the three hooks, or points them at the new .exe in place if they are already there.</summary>
+    /// <summary>Adds the hooks, or points them at the new .exe in place if they are already there.</summary>
     public static void AddOurHooks(JsonObject settings, string exe, string directory)
     {
         if (settings["hooks"] is not JsonObject hooks)

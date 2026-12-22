@@ -72,15 +72,20 @@ There are exactly two MCP tools:
 - `find_attempts(task, error)` returns up to 3 lines.
 - `log_attempt(goal, attempt, outcome, cause, conditions, files, error, confirms, replaces)` stores a record and replies `logged a1b2c3d4`, or `already known as <id>` when nothing new was learned.
 
-Three Claude Code hooks make the memory work without the agent having to remember to ask:
+Claude Code hooks make the memory work without the agent having to remember to ask:
 
+- **Notes about the computer when a session or a subagent starts** (`SessionStart`, `SubagentStart`). Up to 3 lines with your own notes that name no file and depend only on `@os` or a language version, such as "python is not installed here". They apply to any task, but a first prompt rarely names them. A resumed session already has them, so nothing is added.
 - **Search when a prompt is sent** (`UserPromptSubmit`). The prompt text is searched like `find_attempts`. Matching lines are added to the context; if there are none, nothing is printed and no turn is spent. A record less than 5 minutes old is not shown for a message from another agent, or for a prompt that names its id: it would only echo what was just written.
 - **Warning when a command fails** (`PostToolUseFailure`, Bash and PowerShell only). The lines of the output that name the error are turned into a signature and searched. If an earlier attempt matches, the agent sees it right away. Windows PowerShell's wrapping is removed first. Output that names no error (a file list, only warnings, a bare "Some tests failed.") gets no signature and no search.
 - **Reminder when finishing** (`Stop`). If the same error, clearly named, appeared 2 or more times in a session and nothing was logged after it, the agent is asked once to record what it learned. Only the agent logs, because only the agent knows the cause.
 
 The hooks call the same executable with `datgly hook`, answer in under 2 seconds, and always exit 0, so a hook error never blocks Claude Code.
 
-Search compares words, so records should be written in the language of the project's prompts. Error messages are never translated, so signatures do not depend on the language.
+A task that does not come in your message, such as one an agent takes from a shared task list, triggers no hook with its text. The usage rule asks the agent to call `find_attempts` for those.
+
+When a new record looks like one of yours with another goal, `log_attempt` saves it and names the earlier one, so the agent can use `replaces` or `confirms` next time.
+
+Search compares words. A short list of common programming words lets a search in Spanish find a note in English and the other way round, but not always, so records should still be written in the language of the project's prompts. Error messages are never translated, so signatures do not depend on the language.
 
 ## Requirements
 
@@ -109,7 +114,7 @@ The MCP tools work with any MCP client that runs a local stdio server. The hooks
 
 - copies itself to `%USERPROFILE%\.datgly\bin\<version>\datgly.exe` (`~/.datgly/bin/<version>/datgly` on Linux) and registers that copy, so you can move or delete the file you downloaded;
 - registers the `datgly` MCP server with local scope (`claude mcp add`). If the `claude` command is not in your `PATH`, for example if you only use the desktop app, it writes the server to the project's `.mcp.json` instead and approves it in `.claude/settings.local.json` (`enabledMcpjsonServers`). If Claude Code still asks to approve the `datgly` server the first time, approve it;
-- adds the three hooks to `.claude/settings.local.json`, keeping what is already there;
+- adds the hooks to `.claude/settings.local.json`, keeping what is already there;
 - adds `.attempts/`, `.claude/settings.local.json`, `CLAUDE.local.md` (and `.mcp.json` when it wrote one) to `.git/info/exclude`, without touching your `.gitignore`;
 - writes a short usage rule to `CLAUDE.local.md`, between `<!-- datgly:start -->` and `<!-- datgly:end -->`;
 

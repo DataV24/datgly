@@ -161,7 +161,7 @@ public static class TextNormalizer
     public static string Normalize(string text) =>
         string.Join(' ', RemoveAccents(text.ToLowerInvariant()).Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
 
-    /// <summary>Distinct 6-letter prefixes of the useful words (4+ letters, not stop words).</summary>
+    /// <summary>Distinct 6-letter prefixes of the useful words (4+ letters, not stop words), the common technical ones in English.</summary>
     public static HashSet<string> Keywords(string? text)
     {
         var result = new HashSet<string>(StringComparer.Ordinal);
@@ -179,7 +179,10 @@ public static class TextNormalizer
             {
                 var word = clean[start..i];
                 if (word.Length >= MinWordLength && !StopWords.Contains(word) && !word.All(char.IsDigit))
+                {
+                    word = TechnicalTerms.For(word);
                     result.Add(word.Length > PrefixLength ? word[..PrefixLength] : word);
+                }
                 start = -1;
             }
         }
