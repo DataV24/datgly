@@ -50,6 +50,12 @@ public sealed class AttemptStore
     public bool SaveRemote(string source, AttemptRecord record) =>
         TrySaveTo(Path.Combine(RemoteDirectory, source), record);
 
+    public int CountRemote(string source)
+    {
+        var directory = Path.Combine(RemoteDirectory, source);
+        return Directory.Exists(directory) ? Directory.EnumerateFiles(directory, "*.json").Count() : 0;
+    }
+
     public bool HasRemote(string source, string id) => File.Exists(Path.Combine(RemoteDirectory, source, id + ".json"));
 
     /// <summary>Loads my records. Damaged files are skipped with a warning on stderr.</summary>

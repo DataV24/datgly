@@ -47,6 +47,9 @@ public sealed class AttemptPublisher(AttemptStore store, GitRunner git, TextWrit
             if (!confirmed)
             {
                 output.WriteLine(AttemptReport.List(pending, environment));
+                foreach (var r in pending)
+                    if (SecretFilter.FindSensitive(r) is { Count: > 0 } found)
+                        output.WriteLine($"check before publishing: [{r.ShortId}] {string.Join(", ", found)}");
                 if (!confirm(pending))
                     return new PublishResult(0, "cancelled: nothing was published.");
                 confirmed = true;

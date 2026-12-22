@@ -21,7 +21,7 @@ public sealed class AttemptTools(AttemptStore store, AttemptLogger logger, Attem
                 throw new AttemptValidationException("Pass task, error or both.");
 
             return new AttemptSearch(store).FindDetailed(task, error);
-        });
+        }, AttemptSearch.DataNotice);
     }
 
     [McpServerTool(Name = "log_attempt", Destructive = false, Idempotent = false, OpenWorld = false)]
@@ -40,13 +40,13 @@ public sealed class AttemptTools(AttemptStore store, AttemptLogger logger, Attem
             new SearchResult(logger.Log(new LogRequest(goal, attempt, outcome, cause, conditions, files, error, confirms, replaces)), []));
 
     /// <summary>Runs a tool, records its usage, and turns rejections into MCP tool errors.</summary>
-    private string Measured(string tool, string? query, Func<SearchResult> run)
+    private string Measured(string tool, string? query, Func<SearchResult> run, string? notice = null)
     {
         try
         {
             var response = run();
             usage.Record(tool, query, response.Text, ok: true, response.Shown);
-            return response.Text;
+            return notice is null || response.Text == AttemptSearch.NoResults ? response.Text : notice + "\n" + response.Text;
         }
         catch (AttemptValidationException ex)
         {

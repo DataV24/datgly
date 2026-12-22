@@ -12,6 +12,11 @@ public sealed class AttemptFetcher(AttemptStore store, GitRunner git, TextWriter
 {
     public static readonly TimeSpan StaleAfter = TimeSpan.FromHours(6);
 
+    /// <summary>Records kept per source. Reading each one starts git, and a source could flood the search.</summary>
+    public const int DefaultMaxPerSource = 1000;
+
+    public int MaxPerSource { get; init; } = DefaultMaxPerSource;
+
     public string LastFetchPath => Path.Combine(store.AttemptsDirectory, "last-fetch");
 
     public List<SourceFetchResult> FetchAll(IReadOnlyList<AttemptSource> sources, CancellationToken cancellation = default)
@@ -52,8 +57,10 @@ public sealed class AttemptFetcher(AttemptStore store, GitRunner git, TextWriter
         var listing = git.RunOrThrow(["ls-tree", "-r", "-l", localRef, "records/"], cancellation: cancellation);
         var mine = store.LoadAll().Select(r => r.Id).ToHashSet(StringComparer.OrdinalIgnoreCase);
 
-        int saved = 0, discarded = 0, skipped = 0;
-        foreach (var line in listing.Split('\n', StringSplitOptions.RemoveEmptyEntries))
+        int saved = 0, discarded = 0, skipped = 0, over = 0;
+        var kept = store.CountRemote(source.Name);
+        // Ids start with the time, so the end of the list has the newest.
+        foreach (var line in listing.Split('\n', StringSplitOptions.RemoveEmptyEntries).Reverse())
         {
             cancellation.ThrowIfCancellationRequested();
             var tab = line.IndexOf('\t');
@@ -74,6 +81,11 @@ public sealed class AttemptFetcher(AttemptStore store, GitRunner git, TextWriter
                 skipped++;
                 continue;
             }
+            if (kept >= MaxPerSource)
+            {
+                over++;
+                continue;
+            }
             if (!long.TryParse(meta[3], NumberStyles.None, CultureInfo.InvariantCulture, out var size) || size > ForeignRecordValidator.MaxBytes)
             {
                 discarded++;
@@ -88,11 +100,16 @@ public sealed class AttemptFetcher(AttemptStore store, GitRunner git, TextWriter
                 continue;
             }
             if (store.SaveRemote(source.Name, record))
+            {
                 saved++;
+                kept++;
+            }
             else
                 skipped++;
         }
-        return new SourceFetchResult(source.Name, true, saved, discarded, skipped, null);
+        if (over > 0)
+            warnings.WriteLine($"warning: source '{source.Name}' has more than {MaxPerSource} records; {over} were not read.");
+        return new SourceFetchResult(source.Name, true, saved, discarded + over, skipped, null);
     }
 
     public DateTimeOffset? ReadLastFetch() => ReadLastFetch(store);

@@ -77,6 +77,23 @@ public static partial class SecretFilter
         }
     }
 
+    // Not secrets by themselves, but they describe a private network, a computer or where a secret is.
+    private static readonly (Regex Pattern, string Kind)[] SensitiveRules =
+    [
+        (new(@"(?i)\b[a-z][a-z0-9+.\-]*://(?:[^\s/@]+@)?(?:10(?:\.\d{1,3}){3}|192\.168(?:\.\d{1,3}){2}|172\.(?:1[6-9]|2\d|3[01])(?:\.\d{1,3}){2}|(?!localhost\b)[a-z0-9\-]+(?=[:/\s]|$)|[a-z0-9.\-]+\.(?:local|internal|intranet|corp|lan|home)\b)"), "internal address"),
+        (new(@"(?<![\\\w:])\\\\[\w.\-]+\\\w"), "network share"),
+        (new(@"(?i)(?:\b[a-z]:[\\/]users[\\/]|(?<![\w.])/(?:home|Users)/)(?!public\b)[\w.\-]+"), "home folder"),
+        (new(@"(?i)(?<![\w])(?:id_(?:rsa|dsa|ecdsa|ed25519)\b|[\w.\-]*\.(?:pem|pfx|p12|key|kdbx|ppk)\b|\.env(?:\.[\w\-]+)?\b|\.npmrc\b|\.pgpass\b)"), "file that usually holds a secret"),
+        (new(@"(?i)\b(?:password|passwd|pwd|contraseña)\s*(?::|=>)\s*[""']?(?![*<$])[^\s""']{6,}"), "possible password"),
+    ];
+
+    /// <summary>What a person should look at before the record leaves the computer. It is not a rejection.</summary>
+    public static List<string> FindSensitive(AttemptRecord record) =>
+        Texts(record)
+            .SelectMany(t => SensitiveRules.Where(r => r.Pattern.IsMatch(t.Value)).Select(r => $"{t.Field}: {r.Kind}"))
+            .Distinct()
+            .ToList();
+
     public static bool ContainsSecret(string text) => Find(text) is not null;
 
     /// <summary>The kind of the first known secret shape in the text, or null.</summary>

@@ -249,7 +249,11 @@ public static class DatglyCommandLine
                     var publisher = new AttemptPublisher(store, new GitRunner(root), output);
                     var result = publisher.Publish(options.Remote, pending =>
                     {
-                        if (options.Yes) return true;
+                        // --yes is for scripts: with something to look at, a person has to decide.
+                        if (options.Yes)
+                            return pending.All(r => SecretFilter.FindSensitive(r).Count == 0)
+                                ? true
+                                : throw new AttemptValidationException("some records need a look (see above). Nothing was published; run publish without --yes to decide.");
                         output.Write($"Publish {pending.Count} {(pending.Count == 1 ? "record" : "records")} to {options.Remote}? Anyone who can read that repository will see them. (s/N) ");
                         output.Flush();
                         var answer = (input ?? Console.In).ReadLine()?.Trim().ToLowerInvariant();

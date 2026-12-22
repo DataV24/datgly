@@ -206,7 +206,9 @@ Full results, every run and the earlier rounds: [`benchmark/results/2026-12-18_f
 - **Phase 2, sharing through git:** done, but only tested with local repositories. `datgly publish` pushes your records to a separate branch called `attempts` (without checking it out), and `datgly fetch` reads that branch from the sources you list in `.attempts/sources.json`. Records from other people are shown as hints (`unverified, from Ana`), and their status is always computed against your own versions.
 - **Phase 3, reading records from strangers' forks:** does not exist yet. That needs defenses against fake records and hidden instructions, which are not built.
 
-> **Warning:** publishing records makes them visible to everyone who can read the repository. Before pushing, the server lists them, asks for confirmation and checks again for secrets, but review what you publish.
+> **Warning:** publishing records makes them visible to everyone who can read the repository. Before pushing, Datgly lists them, checks again for secrets, points out internal addresses, home folders, key files and possible passwords, and asks for confirmation. `--yes` skips the question only when there is nothing to point out. The secret filter knows common shapes, so it is a help and not a guarantee: read what you publish.
+
+> **Shared notes are untrusted text.** Anyone who can push to a source can write a note that tries to give orders to your agent (prompt injection), and the author's name in a note is not verified. This is true for a team repository as much as for a stranger's fork. Datgly tells the agent that notes are data and not instructions, marks the ones from others as `unverified`, never adds advice to them, keeps their text from imitating Datgly's own, shows yours first and reads at most 1,000 per source. That lowers the risk; it does not remove it. Only add sources whose writers you trust, and do not let an agent that reads them run commands without your approval.
 
 The Spanish README ([docs/README.es.md](docs/README.es.md)) has the full details of every option.
 

@@ -26,9 +26,9 @@ public sealed class AttemptHook
     public const string FailureTool = "hook-failure";
     public const string StopTool = "hook-stop";
     public const string PromptTool = "hook-prompt";
-    public const string PromptHeader = "Datgly found previous attempts for this task:";
+    public const string PromptHeader = "Datgly found previous attempts for this task " + AttemptSearch.DataNotice + ":";
     public const int MaxPromptLogged = 120;
-    public const string ContextHeader = "Datgly found previous attempts for this error:";
+    public const string ContextHeader = "Datgly found previous attempts for this error " + AttemptSearch.DataNotice + ":";
     public const string Hidden = "[hidden]";
     public const string NoClearError = "[no clear error]";
     public const string OnlyWarnings = "[only warnings]";
