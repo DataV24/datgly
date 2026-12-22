@@ -85,7 +85,7 @@ public class AttemptHookTests
         var saved = JsonDocument.Parse(File.ReadAllLines(hook.FailuresPath).Single()).RootElement;
         Assert.Equal("s1", saved.GetProperty("sessionId").GetString());
         Assert.Equal("dotnet build", saved.GetProperty("command").GetString());
-        Assert.Equal(ErrorSignature.Create(AttemptHook.ErrorExcerpt(BuildError)), saved.GetProperty("signature").GetString());
+        Assert.Equal(ErrorSignature.Create(ErrorReader.Read(BuildError).Excerpt), saved.GetProperty("signature").GetString());
         Assert.StartsWith("src/App/Program.cs(12,5): error CS0246", saved.GetProperty("error").GetString());
     }
 
@@ -191,6 +191,96 @@ public class AttemptHookTests
         Assert.Null(hook.Handle(Stop("s1")));
     }
 
+    [Theory]
+    [InlineData("10.0.402", AttemptHook.NoClearError)]
+    [InlineData("App.csproj : warning NU1903: Package 'X' has a known vulnerability", AttemptHook.OnlyWarnings)]
+    [InlineData("00:00 +4 -1: Some tests failed.", "00:00 +4 -1: Some tests failed.")]
+    public void Failure_WithoutAClearError_IsNoted_WithoutSignatureSearchOrReminder(string output, string saved)
+    {
+        var (p, _, logger) = Setup();
+        using var __ = p;
+        logger.Log(new LogRequest("Fix the 10.0.402 tests that failed", "Pin package X, known vulnerability", "worked", "Some tests failed", Error: output));
+        var hook = Hook(p.Root, DateTimeOffset.UtcNow.AddMinutes(1));
+
+        Assert.Null(hook.Handle(Failure("s1", output)));
+        Assert.Null(hook.Handle(Failure("s1", output)));
+
+        var failure = JsonDocument.Parse(File.ReadAllLines(hook.FailuresPath)[0]).RootElement;
+        Assert.Equal(saved, failure.GetProperty("error").GetString());
+        Assert.Equal(JsonValueKind.Null, failure.GetProperty("signature").ValueKind);
+        Assert.All(new AttemptUsageLog(p.Root).ReadAll(), u => Assert.Null(u.Signature));
+        Assert.Null(hook.Handle(Stop("s1")));
+    }
+
+    [Fact]
+    public void Stop_WithAGenericSignature_NeedsTheSameFileAndText()
+    {
+        var (p, _, _) = Setup();
+        using var __ = p;
+        var hook = Hook(p.Root);
+        // CS1002 in two files: the same signature, not the same error.
+        hook.Handle(Failure("s1", "src/A.cs(1,1): error CS1002: ; expected"));
+        hook.Handle(Failure("s1", "src/B.cs(9,4): error CS1002: ; expected"));
+        Assert.Null(hook.Handle(Stop("s1")));
+
+        hook.Handle(Failure("s1", "src/B.cs(12,4): error CS1002: ; expected"));
+        Assert.Contains("same error 2 times (src/B.cs(12,4)", hook.Handle(Stop("s1")));
+    }
+
+    [Fact]
+    public void Stop_StillReadsFailuresSavedByOlderVersions()
+    {
+        var (p, _, _) = Setup();
+        using var __ = p;
+        var hook = Hook(p.Root);
+        var line = $$"""{"sessionId":"s1","time":"{{DateTimeOffset.UtcNow:o}}","signature":"afeb4ce8117e","command":"python x.py","error":"Python was not found"}""" + "\n";
+        Directory.CreateDirectory(Path.GetDirectoryName(hook.FailuresPath)!);
+        File.WriteAllText(hook.FailuresPath, line + line);
+
+        Assert.Contains("same error 2 times (Python was not found)", hook.Handle(Stop("s1")));
+    }
+
+    /// <summary>A "python" that takes 30 seconds, found through PATH: no reliable way to fake one on Windows.</summary>
+    [FactOn("linux")]
+    public void SlowVersionCommand_IsNotMeasured_AndTheHookStaysUnderTwoSeconds()
+    {
+        var (p, store, _) = Setup();
+        using var __ = p;
+        store.Save(new AttemptRecord
+        {
+            Goal = "Build the app", Attempt = "Add using Foo.Core", Outcome = AttemptOutcome.Worked, Cause = "Foo is elsewhere",
+            Conditions = new() { ["@python"] = "3.12.1", ["@node"] = "20.11.0" },
+            ErrorSignature = ErrorSignature.Create(ErrorReader.Read(BuildError).Excerpt),
+        });
+        var bin = Path.Combine(p.Root, "slowbin");
+        Directory.CreateDirectory(bin);
+        foreach (var name in new[] { "python", "node" })
+        {
+            var script = Path.Combine(bin, name);
+            File.WriteAllText(script, "#!/bin/sh\nsleep 30\n");
+            if (!OperatingSystem.IsWindows())
+                File.SetUnixFileMode(script, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        }
+
+        var path = Environment.GetEnvironmentVariable("PATH");
+        string stdout;
+        var watch = Stopwatch.StartNew();
+        try
+        {
+            Environment.SetEnvironmentVariable("PATH", bin + ":" + path);
+            stdout = RunProcessLike(p.Root, Failure("s1", BuildError)).Stdout;
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("PATH", path);
+        }
+
+        Assert.Contains("VERSION NOT MEASURED (@python, @node)", stdout);
+        Assert.DoesNotContain("CHANGED", stdout);
+        Assert.DoesNotContain(AttemptSearch.TryWorked, stdout);
+        Assert.True(watch.Elapsed < TimeSpan.FromSeconds(2), $"took {watch.Elapsed.TotalMilliseconds} ms");
+    }
+
     [Fact]
     public void Hook_AnswersInUnderTwoSeconds_With1000Records()
     {
@@ -205,7 +295,7 @@ public class AttemptHookTests
                 Outcome = i % 2 == 0 ? AttemptOutcome.Failed : AttemptOutcome.Worked,
                 Cause = $"Cause {i} explained briefly",
                 Conditions = new() { [Sqlite] = "9.0.4" },
-                ErrorSignature = i == 500 ? ErrorSignature.Create(AttemptHook.ErrorExcerpt(BuildError)) : null,
+                ErrorSignature = i == 500 ? ErrorSignature.Create(ErrorReader.Read(BuildError).Excerpt) : null,
             });
         }
 
@@ -219,13 +309,5 @@ public class AttemptHookTests
         Assert.Equal(0, stopCode);
         Assert.True(stdout.Contains(AttemptHook.ContextHeader, StringComparison.Ordinal), $"no context; the hook said: {warnings}");
         Assert.True(watch.Elapsed < TimeSpan.FromSeconds(2), $"took {watch.Elapsed.TotalMilliseconds} ms");
-    }
-
-    [Fact]
-    public void ErrorExcerpt_SkipsExitCode_AndPrefersErrorLines()
-    {
-        Assert.Equal("boom", AttemptHook.ErrorExcerpt("Exit code 2\nboom"));
-        Assert.Equal("x.cs(1,1): error CS1002: ; expected",
-            AttemptHook.ErrorExcerpt("Exit code 1\nRestore complete\nx.cs(1,1): error CS1002: ; expected\nx.cs(1,1): error CS1002: ; expected\nTime Elapsed 00:00:01"));
     }
 }

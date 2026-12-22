@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Globalization;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using System.Xml;
@@ -17,7 +18,6 @@ public static partial class ProjectEnvironment
     public const string RustKey = "@rust";
     public const string PhpKey = "@php";
     public const string OsKey = "@os";
-    public static readonly TimeSpan DotnetTimeout = TimeSpan.FromSeconds(3);
     public static readonly TimeSpan ToolTimeout = TimeSpan.FromSeconds(3);
 
     private static readonly HashSet<string> IgnoredDirectories = new(StringComparer.OrdinalIgnoreCase)
@@ -29,23 +29,23 @@ public static partial class ProjectEnvironment
     /// A language version: first from a project file; the command runs only when a record names the key,
     /// so a hook does not start node or python on every call.
     /// </summary>
-    private sealed record LanguageTool(string Key, Func<string, string?> FromFile, Func<string, string?> FromCommand);
+    private sealed record LanguageTool(string Key, Func<string, string?> FromFile, Func<string, TimeSpan, string?> FromCommand);
 
     private static readonly LanguageTool[] Tools =
     [
         new(SdkKey, GlobalJsonSdk, DotnetVersion),
-        new(NodeKey, root => FirstLineUpward(root, ".nvmrc", ".node-version"), root => ToolVersion(root, "node", "--version")),
-        new(PythonKey, root => FirstLineUpward(root, ".python-version"), root => ToolVersion(root, "python", "--version")),
-        new(RustKey, RustToolchainFile, root => ToolVersion(root, "rustc", "--version")),
-        new(PhpKey, _ => null, root => ToolVersion(root, "php", "--version")),
+        new(NodeKey, root => FirstLineUpward(root, ".nvmrc", ".node-version"), (root, limit) => ToolVersion(root, "node", "--version", limit)),
+        new(PythonKey, root => FirstLineUpward(root, ".python-version"), (root, limit) => ToolVersion(root, "python", "--version", limit)),
+        new(RustKey, RustToolchainFile, (root, limit) => ToolVersion(root, "rustc", "--version", limit)),
+        new(PhpKey, _ => null, (root, limit) => ToolVersion(root, "php", "--version", limit)),
     ];
 
     /// <summary>The keys whose version may need a command: @sdk, @node, @python, @rust and @php.</summary>
     public static IReadOnlyList<string> LanguageKeys { get; } = Tools.Select(t => t.Key).ToArray();
 
     /// <summary>The environment for these records: a language command runs only when one of them names its key.</summary>
-    public static MeasuredEnvironment ReadFor(string projectRoot, IEnumerable<AttemptRecord> records) =>
-        Read(projectRoot, NamedLanguages(records.SelectMany(r => r.Conditions.Keys)));
+    public static MeasuredEnvironment ReadFor(string projectRoot, IEnumerable<AttemptRecord> records, TimeSpan? limit = null) =>
+        Read(projectRoot, NamedLanguages(records.SelectMany(r => r.Conditions.Keys)), limit: limit);
 
     public static bool NamesSdk(IEnumerable<string> names) => NamedLanguages(names).Contains(SdkKey);
 
@@ -67,29 +67,68 @@ public static partial class ProjectEnvironment
     /// @sdk comes from <paramref name="dotnetVersion"/> (by default <c>dotnet --version</c>); if that fails, @sdk is left out.
     /// </summary>
     public static MeasuredEnvironment Read(string projectRoot, bool measureSdk = false, Func<string, string?>? dotnetVersion = null) =>
-        Read(projectRoot, measureSdk ? [SdkKey] : [], (key, root) => key == SdkKey ? (dotnetVersion ?? DotnetVersion)(root) : DefaultCommand(key, root));
+        Read(projectRoot, measureSdk ? [SdkKey] : [], (key, root) => key == SdkKey ? (dotnetVersion ?? (r => DotnetVersion(r, ToolTimeout)))(root) : DefaultCommand(key, root, ToolTimeout));
 
     /// <summary>
     /// Packages, @framework, @os, and each language version a project file gives. For a key in <paramref name="measure"/>
     /// without such a file, <paramref name="command"/> (key, project folder) gives it; if that fails, the key is left out.
+    /// The commands run at the same time, each with <paramref name="limit"/> (3 seconds by default); one that throws
+    /// <see cref="TimeoutException"/> leaves its key in <see cref="MeasuredEnvironment.TimedOut"/>.
     /// </summary>
-    public static MeasuredEnvironment Read(string projectRoot, IReadOnlyCollection<string> measure, Func<string, string, string?>? command = null)
+    public static MeasuredEnvironment Read(string projectRoot, IReadOnlyCollection<string> measure, Func<string, string, string?>? command = null, TimeSpan? limit = null)
     {
         var result = ReadPackages(projectRoot);
         result[OsKey] = CurrentOs();
+        command ??= (key, root) => DefaultCommand(key, root, limit ?? ToolTimeout);
+        var running = new List<(string Key, Measurement Measurement)>();
         foreach (var tool in Tools)
         {
             var version = tool.FromFile(projectRoot);
-            if (string.IsNullOrWhiteSpace(version) && measure.Contains(tool.Key, StringComparer.OrdinalIgnoreCase))
-                version = (command ?? DefaultCommand)(tool.Key, projectRoot);
             if (!string.IsNullOrWhiteSpace(version))
                 result[tool.Key] = version.Trim();
+            else if (measure.Contains(tool.Key, StringComparer.OrdinalIgnoreCase))
+                running.Add((tool.Key, new Measurement(() => command(tool.Key, projectRoot))));
+        }
+        foreach (var (key, measurement) in running)
+        {
+            var (version, timedOut) = measurement.Wait();
+            if (timedOut)
+                result.TimedOut.Add(key);
+            else if (!string.IsNullOrWhiteSpace(version))
+                result[key] = version.Trim();
         }
         return result;
     }
 
-    private static string? DefaultCommand(string key, string projectRoot) =>
-        Tools.FirstOrDefault(t => t.Key == key)?.FromCommand(projectRoot);
+    /// <summary>One version command on a thread of its own: a busy thread pool could start it after its limit.</summary>
+    private sealed class Measurement
+    {
+        private readonly Thread _thread;
+        private string? _version;
+        private Exception? _error;
+
+        public Measurement(Func<string?> command)
+        {
+            _thread = new Thread(() =>
+            {
+                try { _version = command(); }
+                catch (Exception ex) { _error = ex; }
+            })
+            { IsBackground = true, Name = "datgly version" };
+            _thread.Start();
+        }
+
+        public (string? Version, bool TimedOut) Wait()
+        {
+            _thread.Join();
+            if (_error is not null and not TimeoutException)
+                System.Runtime.ExceptionServices.ExceptionDispatchInfo.Throw(_error);
+            return (_version, _error is TimeoutException);
+        }
+    }
+
+    private static string? DefaultCommand(string key, string projectRoot, TimeSpan limit) =>
+        Tools.FirstOrDefault(t => t.Key == key)?.FromCommand(projectRoot, limit);
 
     public static string CurrentOs() =>
         OperatingSystem.IsWindows() ? "windows" : OperatingSystem.IsMacOS() ? "macos" : "linux";
@@ -172,25 +211,25 @@ public static partial class ProjectEnvironment
         }
     }
 
-    /// <summary>Output of <c>dotnet --version</c> in the project folder, or null if it fails or takes longer than 3 seconds.</summary>
-    public static string? DotnetVersion(string projectRoot)
+    /// <summary>Output of <c>dotnet --version</c> in the project folder, or null if it fails. Throws <see cref="TimeoutException"/> after the limit.</summary>
+    public static string? DotnetVersion(string projectRoot, TimeSpan limit)
     {
         var output = RunTool(projectRoot, "dotnet", "--version", new()
         {
             ["DOTNET_CLI_TELEMETRY_OPTOUT"] = "1",
             ["DOTNET_NOLOGO"] = "1",
-        }, out var stdoutOnly);
+        }, limit, out var stdoutOnly);
         var version = stdoutOnly?.Trim();
         return output is not null && !string.IsNullOrEmpty(version) && !version.Contains('\n') ? version : null;
     }
 
     /// <summary>
     /// The version number in the first line that <paramref name="command"/> prints ("v20.11.0", "Python 3.12.1",
-    /// "rustc 1.83.0 (...)", "PHP 8.3.1 (cli) ..."), or null if it fails or takes longer than 3 seconds.
+    /// "rustc 1.83.0 (...)", "PHP 8.3.1 (cli) ..."), or null if it fails. Throws <see cref="TimeoutException"/> after the limit.
     /// </summary>
-    public static string? ToolVersion(string projectRoot, string command, string argument)
+    public static string? ToolVersion(string projectRoot, string command, string argument, TimeSpan limit)
     {
-        var output = RunTool(projectRoot, command, argument, [], out _);
+        var output = RunTool(projectRoot, command, argument, [], limit, out _);
         if (output is null)
             return null;
         var line = output.Split('\n').Select(l => l.Trim()).FirstOrDefault(l => l.Length > 0);
@@ -210,7 +249,7 @@ public static partial class ProjectEnvironment
         version.Length > 1 && version[0] is 'v' or 'V' && char.IsAsciiDigit(version[1]) ? version[1..] : version;
 
     /// <summary>Stdout, or stderr if stdout is empty (old Pythons print the version there). Null if the command fails.</summary>
-    private static string? RunTool(string projectRoot, string command, string argument, Dictionary<string, string> environment, out string? stdoutOnly)
+    private static string? RunTool(string projectRoot, string command, string argument, Dictionary<string, string> environment, TimeSpan limit, out string? stdoutOnly)
     {
         stdoutOnly = null;
         try
@@ -231,11 +270,12 @@ public static partial class ProjectEnvironment
                 return null;
             var stdout = process.StandardOutput.ReadToEndAsync();
             var stderr = process.StandardError.ReadToEndAsync();
-            if (!process.WaitForExit(ToolTimeout))
+            if (!process.WaitForExit(limit))
             {
                 try { process.Kill(entireProcessTree: true); } catch (InvalidOperationException) { }
-                Console.Error.WriteLine($"warning: {command} {argument} took longer than 3 seconds; its version was not measured.");
-                return null;
+                var message = string.Create(CultureInfo.InvariantCulture, $"{command} {argument} took longer than {limit.TotalSeconds:0.#} s; its version was not measured.");
+                Console.Error.WriteLine("warning: " + message);
+                throw new TimeoutException(message);
             }
             if (process.ExitCode != 0)
                 return null;

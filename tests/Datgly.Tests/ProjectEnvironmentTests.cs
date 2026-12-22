@@ -56,7 +56,7 @@ public class ProjectEnvironmentTests
     {
         using var p = new TempProject();
         // The tests run on dotnet, so it is installed.
-        Assert.Matches(@"^\d+\.\d+\.\d+", ProjectEnvironment.DotnetVersion(p.Root));
+        Assert.Matches(@"^\d+\.\d+\.\d+", ProjectEnvironment.DotnetVersion(p.Root, TimeSpan.FromSeconds(30)));
     }
 
     [Fact]

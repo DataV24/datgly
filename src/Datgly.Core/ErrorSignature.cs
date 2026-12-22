@@ -90,5 +90,7 @@ public static partial class ErrorSignature
 
     /// <summary>Removes file paths and line numbers.</summary>
     public static string StripLocations(string text) =>
-        LinePattern().Replace(PathPattern().Replace(text, " "), " ");
+        StripLineNumbers(PathPattern().Replace(text, " "));
+
+    public static string StripLineNumbers(string text) => LinePattern().Replace(text, " ");
 }

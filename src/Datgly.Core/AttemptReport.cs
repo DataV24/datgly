@@ -43,7 +43,9 @@ public static class AttemptReport
         var tools = usage.Where(u => u.Tool is not (AttemptHook.FailureTool or AttemptHook.StopTool or AttemptHook.PromptTool)).ToList();
         var average = tools.Count == 0 ? 0 : tools.Average(u => u.ResponseChars);
 
-        var failures = usage.Where(u => u.Tool == AttemptHook.FailureTool).ToList();
+        // Output with no error in it, or with warnings only, says nothing about how often Datgly could have helped.
+        var failed = usage.Where(u => u.Tool == AttemptHook.FailureTool).ToLookup(u => u.Query is AttemptHook.NoClearError or AttemptHook.OnlyWarnings);
+        var failures = failed[false].ToList();
         var reminders = usage.Where(u => u.Tool == AttemptHook.StopTool).ToList();
         var prompts = usage.Where(u => u.Tool == AttemptHook.PromptTool).ToList();
         // usage.jsonl has no session, so a reminder counts as answered when a log_attempt follows within 30 minutes.
@@ -57,6 +59,7 @@ public static class AttemptReport
             $"average responseChars: {average.ToString("0.0", CultureInfo.InvariantCulture)}",
             $"hook prompts seen: {prompts.Count} (with results: {prompts.Count(p => p.Results > 0)})",
             $"hook failures seen: {failures.Count} (with results: {failures.Count(f => f.Results > 0)})",
+            $"failed commands without a clear error: {failed[true].Count()} (only warnings: {failed[true].Count(f => f.Query == AttemptHook.OnlyWarnings)})",
             $"stop reminders: {reminders.Count} (followed by log_attempt: {answered})",
             WarningLine(usage),
             UnwarnedLine(usage),

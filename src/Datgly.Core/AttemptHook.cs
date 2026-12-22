@@ -2,12 +2,14 @@ using System.Globalization;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
-using System.Text.RegularExpressions;
 
 namespace Datgly.Core;
 
-/// <summary>One line of .attempts/session-failures.jsonl.</summary>
-public sealed record SessionFailure(string SessionId, DateTimeOffset Time, string Signature, string Command, string Error);
+/// <summary>
+/// One line of .attempts/session-failures.jsonl. The signature is null when the output did not name the error;
+/// <paramref name="Generic"/> is true when it comes from codes alone (see <see cref="ErrorFingerprint"/>).
+/// </summary>
+public sealed record SessionFailure(string SessionId, DateTimeOffset Time, string? Signature, string Command, string Error, bool Generic = false);
 
 /// <summary>One line of .attempts/session-reminders.jsonl: a Stop reminder already given for a signature.</summary>
 public sealed record SessionReminder(string SessionId, DateTimeOffset Time, string Signature);
@@ -16,7 +18,7 @@ public sealed record SessionReminder(string SessionId, DateTimeOffset Time, stri
 /// Handles Claude Code hook events (--hook). Reads the hook JSON, never starts MCP, never logs attempts.
 /// A hook error must never stop Claude Code: every failure goes to stderr, stdout stays empty and the exit code is 0.
 /// </summary>
-public sealed partial class AttemptHook
+public sealed class AttemptHook
 {
     public const string FailureTool = "hook-failure";
     public const string StopTool = "hook-stop";
@@ -25,21 +27,17 @@ public sealed partial class AttemptHook
     public const int MaxPromptLogged = 120;
     public const string ContextHeader = "Datgly found previous attempts for this error:";
     public const string Hidden = "[hidden]";
+    public const string NoClearError = "[no clear error]";
+    public const string OnlyWarnings = "[only warnings]";
     public const int MaxCommand = 120;
     public const int MaxErrorLine = 100;
-    public const int MaxExcerptLines = 5;
     public static readonly TimeSpan KeepFailures = TimeSpan.FromDays(7);
+    /// <summary>For all the version commands together: Claude Code waits for the hook, and the README promises 2 seconds.</summary>
+    public static readonly TimeSpan VersionLimit = TimeSpan.FromSeconds(1);
     public static readonly TimeSpan ReadTimeout = TimeSpan.FromMilliseconds(1500);
 
     private static readonly HashSet<string> ShellTools = new(StringComparer.Ordinal) { "Bash", "PowerShell" };
     private static readonly JsonSerializerOptions JsonOptions = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
-
-    // "Exit code 1" says nothing about the error.
-    [GeneratedRegex(@"^\s*exit code\s+-?\d+\s*$", RegexOptions.IgnoreCase)]
-    private static partial Regex ExitCodeLine();
-
-    [GeneratedRegex(@"error|exception|failed|fatal|not found|denied", RegexOptions.IgnoreCase)]
-    private static partial Regex ErrorWord();
 
     private readonly AttemptStore _store;
     private readonly AttemptUsageLog _usage;
@@ -149,17 +147,24 @@ public sealed partial class AttemptHook
         if (input["is_interrupt"] is JsonValue v && v.TryGetValue<bool>(out var interrupted) && interrupted)
             return null;
 
-        var excerpt = ErrorExcerpt(Text(input, "error"));
-        if (excerpt.Length == 0)
+        var reading = ErrorReader.Read(Text(input, "error"));
+        if (reading.Clarity == ErrorClarity.Empty)
             return null;
 
-        var signature = ErrorSignature.Create(excerpt);
+        // Without a clear error there is nothing to compare: a signature or a search would match by chance.
+        var fingerprint = reading.Clarity == ErrorClarity.Clear ? ErrorSignature.Analyze(reading.Excerpt) : null;
+        var error = reading.Clarity switch
+        {
+            ErrorClarity.NoError => NoClearError,
+            ErrorClarity.OnlyWarnings => OnlyWarnings,
+            _ => reading.FirstLine,
+        };
         var sessionId = Text(input, "session_id") ?? "";
         var command = (input["tool_input"] as JsonObject) is { } toolInput ? Text(toolInput, "command") : null;
-        SaveFailure(new SessionFailure(sessionId, _now(), signature, Clean(command, MaxCommand), Clean(FirstLine(excerpt), MaxErrorLine)));
+        SaveFailure(new SessionFailure(sessionId, _now(), fingerprint?.Signature, Clean(command, MaxCommand), Clean(error, MaxErrorLine), fingerprint?.IsGeneric ?? false));
 
-        var found = Search(null, excerpt);
-        _usage.Record(FailureTool, FirstLine(excerpt), found.Text, ok: true, sessionId, signature, found.Shown);
+        var found = fingerprint is null ? new SearchResult(AttemptSearch.NoResults, []) : Search(null, reading.Excerpt);
+        _usage.Record(FailureTool, error, found.Text, ok: true, sessionId, fingerprint?.Signature, found.Shown);
         if (found.Text == AttemptSearch.NoResults)
             return null;
 
@@ -181,7 +186,7 @@ public sealed partial class AttemptHook
     private SearchResult Search(string? task, string? error)
     {
         var all = _store.LoadForSearch();
-        var environment = ProjectEnvironment.ReadFor(_store.ProjectRoot, all.Select(r => r.Record));
+        var environment = ProjectEnvironment.ReadFor(_store.ProjectRoot, all.Select(r => r.Record), VersionLimit);
         return AttemptSearch.FindDetailed(all, task, error, environment, _store.ProjectRoot);
     }
 
@@ -211,9 +216,10 @@ public sealed partial class AttemptHook
         var known = KnownSignatures();
 
         var repeated = ReadLines<SessionFailure>(FailuresPath)
-            .Where(f => f.SessionId == sessionId)
-            .GroupBy(f => f.Signature, StringComparer.Ordinal)
-            .Where(g => g.Count() >= 2 && !reminded.Contains(g.Key) && !known.Contains(g.Key))
+            .Where(f => f.SessionId == sessionId && f.Signature is not null && !reminded.Contains(f.Signature) && !known.Contains(f.Signature))
+            // Two unrelated errors can share a generic signature (CS1002 in two files), so the file and the text must repeat too.
+            .GroupBy(f => (f.Signature, Text: f.Generic ? ErrorSignature.StripLineNumbers(f.Error) : ""))
+            .Where(g => g.Count() >= 2)
             .Select(g => (Count: g.Count(), Last: g.MaxBy(f => f.Time)!))
             .Where(g => lastLog is null || lastLog <= g.Last.Time)
             .OrderByDescending(g => g.Count)
@@ -225,7 +231,7 @@ public sealed partial class AttemptHook
         var reason = $"This session hit the same error {repeated.Count} times ({repeated.Last.Error}). " +
             "If it took 2 or more tries to fix, call mcp__datgly__log_attempt now: log the failed attempt and, " +
             "if a fix worked, also log it as worked with the concrete change in attempt (which file, what changed). Otherwise finish.";
-        AppendLine(RemindersPath, new SessionReminder(sessionId, _now(), repeated.Last.Signature));
+        AppendLine(RemindersPath, new SessionReminder(sessionId, _now(), repeated.Last.Signature!));
         _usage.Record(StopTool, repeated.Last.Error, reason, ok: true);
 
         return new JsonObject { ["decision"] = "block", ["reason"] = reason }.ToJsonString();
@@ -235,30 +241,13 @@ public sealed partial class AttemptHook
     private HashSet<string> KnownSignatures()
     {
         var mine = _store.LoadAll();
-        var environment = ProjectEnvironment.ReadFor(_store.ProjectRoot, mine);
+        var environment = ProjectEnvironment.ReadFor(_store.ProjectRoot, mine, VersionLimit);
         return AttemptSearch.Current(mine)
             .Where(r => r.Outcome == AttemptOutcome.Worked
                 && ConditionChecker.Evaluate(r.Conditions, environment).Status != ConditionStatus.Changed)
             .Select(r => r.ErrorSignature)
             .OfType<string>()
             .ToHashSet(StringComparer.Ordinal);
-    }
-
-    /// <summary>
-    /// The lines that name the error: lines with words such as error or failed (up to 5, duplicates removed),
-    /// or else the first 5 non-empty lines. "Exit code N" lines are skipped. A long build log would otherwise
-    /// make the signature unstable and the keyword search match almost anything.
-    /// </summary>
-    public static string ErrorExcerpt(string? error)
-    {
-        var lines = (error ?? "")
-            .Split('\n')
-            .Select(l => l.Trim())
-            .Where(l => l.Length > 0 && !ExitCodeLine().IsMatch(l))
-            .Distinct(StringComparer.Ordinal)
-            .ToList();
-        var errorLines = lines.Where(l => ErrorWord().IsMatch(l)).ToList();
-        return string.Join('\n', (errorLines.Count > 0 ? errorLines : lines).Take(MaxExcerptLines));
     }
 
     /// <summary>Time of the last successful log_attempt, from .attempts/last-log.</summary>
@@ -360,8 +349,6 @@ public sealed partial class AttemptHook
             flat = SecretFilter.RedactHome(flat, _homePath);
         return flat.Length <= max ? flat : flat[..max];
     }
-
-    private static string FirstLine(string text) => text.Split('\n')[0];
 
     private static string? Text(JsonObject obj, string name) =>
         obj[name] is JsonValue v && v.TryGetValue<string>(out var s) ? s : null;

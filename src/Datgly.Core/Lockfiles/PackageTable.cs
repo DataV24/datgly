@@ -69,6 +69,9 @@ public sealed class MeasuredEnvironment : Dictionary<string, string>
     public MeasuredEnvironment() : base(StringComparer.OrdinalIgnoreCase) { }
 
     public Dictionary<string, Ecosystem> Origins { get; } = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>Language keys whose command did not answer in time: their version is unknown, not gone.</summary>
+    public HashSet<string> TimedOut { get; } = new(StringComparer.OrdinalIgnoreCase);
 }
 
 /// <summary>Package versions found while reading the project, grouped by name and ecosystem.</summary>

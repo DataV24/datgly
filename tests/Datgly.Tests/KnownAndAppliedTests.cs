@@ -121,7 +121,7 @@ public class KnownAndAppliedTests
     }
 
     [Fact]
-    public void Log_RejectsOnlyWhenSignatureAttemptOutcomeAndConditionsAllMatch()
+    public void Log_RejectsOnlyWhenSignatureAttemptCauseOutcomeAndConditionsAllMatch()
     {
         var (p, store, logger) = Setup();
         using var _ = p;
@@ -133,7 +133,8 @@ public class KnownAndAppliedTests
         logger.Log(Request(attempt: "A different text"));          // same error, another attempt
         logger.Log(Request(error: null));                          // same attempt, no error
         logger.Log(Request(error: "error CS0246: missing type"));  // same attempt, another error
-        Assert.Equal(4, store.LoadAll().Count);
+        logger.Log(Request() with { Cause = "Another diagnosis" }); // same attempt, another cause
+        Assert.Equal(5, store.LoadAll().Count);
     }
 
     [Fact]

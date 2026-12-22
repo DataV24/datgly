@@ -22,6 +22,24 @@ public class ConditionCheckerTests
     }
 
     [Fact]
+    public void ACommandThatTimedOut_IsNotMeasured_InsteadOfMissing()
+    {
+        using var p = new TempProject();
+        var environment = ProjectEnvironment.Read(p.Root, ["@python", "@node"],
+            (key, _) => key == "@python" ? throw new TimeoutException() : null);
+
+        var slow = ConditionChecker.Evaluate(new Dictionary<string, string> { ["@Python"] = "3.12.1" }, environment);
+        Assert.Equal(ConditionStatus.NotMeasured, slow.Status);
+        Assert.Equal(["@Python"], slow.NotMeasured);
+
+        // node answered, or is not installed: that is a real change.
+        var both = ConditionChecker.Evaluate(new Dictionary<string, string> { ["@python"] = "3.12.1", ["@node"] = "20.11.0" }, environment);
+        Assert.Equal(ConditionStatus.Changed, both.Status);
+        Assert.Equal(["@node 20.11.0->missing"], both.Changes);
+        Assert.Equal(["@python"], both.NotMeasured);
+    }
+
+    [Fact]
     public void SameVersions_IsValid()
     {
         var r = ConditionChecker.Evaluate(

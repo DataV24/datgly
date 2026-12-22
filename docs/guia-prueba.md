@@ -198,6 +198,7 @@ Al terminar:
    average responseChars: 120.5
    hook prompts seen: 57 (with results: 6)
    hook failures seen: 12 (with results: 2)
+   failed commands without a clear error: 3 (only warnings: 1)
    stop reminders: 2 (followed by log_attempt: 1)
    hook warnings: 5 (did not prevent the failure: 1, no repeat: 4, no signal: 0)
    failures without warning: 8 (repeated later: 3)

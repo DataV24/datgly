@@ -125,6 +125,9 @@ public class DatglyCommandLineTests
         // Hook entries do not change the tool counts or the average.
         usage.Record(AttemptHook.FailureTool, "database is locked", "[a1b2c3d4] FAILED x1 | ...", ok: true);
         usage.Record(AttemptHook.FailureTool, "CS0246 missing type", "0 attempts.", ok: true);
+        usage.Record(AttemptHook.FailureTool, AttemptHook.NoClearError, "0 attempts.", ok: true);
+        usage.Record(AttemptHook.FailureTool, AttemptHook.NoClearError, "0 attempts.", ok: true);
+        usage.Record(AttemptHook.FailureTool, AttemptHook.OnlyWarnings, "0 attempts.", ok: true);
         usage.Record(AttemptHook.StopTool, "database is locked", "This session hit the same error 2 times ...", ok: true);
         usage.Record("log_attempt", "Fix SQLite lock", "logged a1b2c3d4", ok: true);        // 15 chars
         usage.Record("log_attempt", "Fix SQLite lock", "outcome must be failed, partial or worked.", ok: false); // 42 chars
@@ -138,6 +141,7 @@ public class DatglyCommandLineTests
             "rejections: 2",
             "average responseChars: 23.8",
             "hook prompts seen: 0 (with results: 0)\nhook failures seen: 2 (with results: 1)",
+            "failed commands without a clear error: 3 (only warnings: 1)",
             "stop reminders: 2 (followed by log_attempt: 1)",
             "hook warnings: 0 (did not prevent the failure: 0, no repeat: 0, no signal: 0)",
             "failures without warning: 0 (repeated later: 0)",
@@ -159,6 +163,7 @@ public class DatglyCommandLineTests
             "rejections: 0",
             "average responseChars: 0.0",
             "hook prompts seen: 0 (with results: 0)\nhook failures seen: 0 (with results: 0)",
+            "failed commands without a clear error: 0 (only warnings: 0)",
             "stop reminders: 0 (followed by log_attempt: 0)",
             "hook warnings: 0 (did not prevent the failure: 0, no repeat: 0, no signal: 0)",
             "failures without warning: 0 (repeated later: 0)",

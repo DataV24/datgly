@@ -1,3 +1,5 @@
+using Datgly.Core.Lockfiles;
+
 namespace Datgly.Core;
 
 /// <summary>What the agent sends to log_attempt. The agent names things; the server measures versions, commit and author.</summary>
@@ -65,11 +67,14 @@ public sealed class AttemptLogger(AttemptStore store, Func<string, SourceInfo> r
     private void RejectKnown(AttemptRecord record)
     {
         var attempt = TextNormalizer.Normalize(record.Attempt);
+        // Another cause is something new: it may correct the first diagnosis.
+        var cause = TextNormalizer.Normalize(record.Cause);
         var known = AttemptSearch.Current(store.LoadAll())
             .Where(r => !string.Equals(r.Id, record.Replaces, StringComparison.OrdinalIgnoreCase))
             .Where(r => r.Outcome == record.Outcome
                 && r.ErrorSignature == record.ErrorSignature
                 && TextNormalizer.Normalize(r.Attempt) == attempt
+                && TextNormalizer.Normalize(r.Cause) == cause
                 && SameConditions(r.Conditions, record.Conditions))
             .MaxBy(r => r.CreatedAt);
         if (known is not null)
@@ -88,7 +93,7 @@ public sealed class AttemptLogger(AttemptStore store, Func<string, SourceInfo> r
         _ => throw new AttemptValidationException("outcome must be failed, partial or worked."),
     };
 
-    private static Dictionary<string, string> MeasureConditions(IReadOnlyList<string> names, Dictionary<string, string> environment)
+    private static Dictionary<string, string> MeasureConditions(IReadOnlyList<string> names, MeasuredEnvironment environment)
     {
         var cleaned = names.Select(n => n.Trim()).Where(n => n.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
         if (cleaned.Count > AttemptRecord.MaxConditions)
@@ -110,6 +115,8 @@ public sealed class AttemptLogger(AttemptStore store, Func<string, SourceInfo> r
                 case EnvironmentKeys.Ambiguous ambiguous:
                     throw new AttemptValidationException(
                         $"condition '{name}' is in more than one ecosystem; use {string.Join(" or ", ambiguous.Keys)}.");
+                case var _ when environment.TimedOut.Contains(name):
+                    throw new AttemptValidationException($"condition '{name}': its version command did not answer in time; try again or leave it out.");
                 default:
                     var closest = Closest(name, environment.Keys, 3);
                     var hint = closest.Count == 0 ? "the project has no packages." : "closest: " + string.Join(", ", closest) + ".";

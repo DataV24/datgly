@@ -40,6 +40,7 @@ When a record is shown, its versions are compared with your project's current on
 
 - `VALID`: same versions as when it was logged. It means the conditions match, not that the diagnosis is correct. Do not repeat it blindly; retry only if you have a reason.
 - `CHANGED (Package 9.0.4->10.0.1)`: something changed since, so it can be retried.
+- `VERSION NOT MEASURED (@sdk)`: the command that gives that version did not answer in time, so whether it changed is unknown.
 - `VALID (no version check)`: the record names no packages.
 - `1 report`: a FAILED or PARTIAL line backed by a single record. `x3` means three records agree.
 - A WORKED line ends with `Try the WORKED fix first; do not reproduce the failure.`, or with `Apply the WORKED fix directly; do not reproduce the failure first.` when 2 or more records back it or it was confirmed.
@@ -55,7 +56,7 @@ Since v0.2.0, also these lock files, found on their own anywhere in the project:
 - Python: `uv.lock`, `poetry.lock`, `Pipfile.lock` and the lines pinned with `==` in `requirements*.txt`. Names are compared as PEP 503 says: `Django_REST.framework` and `django-rest-framework` are the same.
 - Rust: `Cargo.lock`. A crate locked at two versions shows both: `1.0.109 | 2.0.52`.
 - PHP: `composer.lock` (`packages` and `packages-dev`).
-- Language versions: `@node` (`.nvmrc` or `.node-version`, else `node --version`), `@python` (`.python-version`, else `python --version`), `@rust` (`rust-toolchain.toml` or `rust-toolchain`, else `rustc --version`) and `@php` (`php --version`). As with `@sdk`, a command only runs, with a 3 second limit, when a record names that key.
+- Language versions: `@node` (`.nvmrc` or `.node-version`, else `node --version`), `@python` (`.python-version`, else `python --version`), `@rust` (`rust-toolchain.toml` or `rust-toolchain`, else `rustc --version`) and `@php` (`php --version`). As with `@sdk`, a command only runs, with a 3 second limit, when a record names that key. In the hooks the limit is 1 second, and the commands run at the same time.
 
 Only exact versions from lock files count. A range such as `^1.2.0` in `package.json` or `>=2` in `pyproject.toml` is not a version: **without a lock file, that ecosystem's versions are not measured**, and `log_attempt` refuses its package names as conditions. Folders such as `node_modules`, `.venv`, `venv`, `vendor`, `target`, `bin` and `obj` are skipped.
 
@@ -73,8 +74,8 @@ There are exactly two MCP tools:
 Three Claude Code hooks make the memory work without the agent having to remember to ask:
 
 - **Search when a prompt is sent** (`UserPromptSubmit`). The prompt text is searched like `find_attempts`. Matching lines are added to the context; if there are none, nothing is printed and no turn is spent.
-- **Warning when a command fails** (`PostToolUseFailure`, Bash and PowerShell only). The lines of the error that name the problem are turned into a signature and searched. If an earlier attempt matches, the agent sees it right away.
-- **Reminder when finishing** (`Stop`). If the same error appeared 2 or more times in a session and nothing was logged after it, the agent is asked once to record what it learned. Only the agent logs, because only the agent knows the cause.
+- **Warning when a command fails** (`PostToolUseFailure`, Bash and PowerShell only). The lines of the output that name the error are turned into a signature and searched. If an earlier attempt matches, the agent sees it right away. Windows PowerShell's wrapping is removed first. Output that names no error (a file list, only warnings, a bare "Some tests failed.") gets no signature and no search.
+- **Reminder when finishing** (`Stop`). If the same error, clearly named, appeared 2 or more times in a session and nothing was logged after it, the agent is asked once to record what it learned. Only the agent logs, because only the agent knows the cause.
 
 The hooks call the same executable with `datgly hook`, answer in under 2 seconds, and always exit 0, so a hook error never blocks Claude Code.
 
@@ -158,7 +159,7 @@ To check the download: `curl -LO https://github.com/DataV24/datgly/releases/late
 
 Without arguments, or with an unknown one, it prints the help and exits with 1.
 
-`stats` starts with the version of Datgly. It also says whether the hooks' warnings help. Each record a hook showed in a session counts once: `did not prevent the failure` if a command in the same session later failed with the record's error signature, `no repeat` if it did not (a session still open counts here until then), and `no signal` if the record has no signature. For comparison, `failures without warning` counts the shell failures that got no warning (each signature once per session) and how many of them came back later in the same session anyway. It also counts the records shown more than once.
+`stats` starts with the version of Datgly. It also says whether the hooks' warnings help. Each record a hook showed in a session counts once: `did not prevent the failure` if a command in the same session later failed with the record's error signature, `no repeat` if it did not (a session still open counts here until then), and `no signal` if the record has no signature. `failed commands without a clear error` are the ones whose output named no error, or only warnings; `hook failures seen` leaves them out. For comparison, `failures without warning` counts the shell failures that got no warning (each signature once per session) and how many of them came back later in the same session anyway. It also counts the records shown more than once.
 
 ## Build from source
 

@@ -153,7 +153,7 @@ public sealed class AttemptSearch(AttemptStore store)
         {
             var apply = !told && !g.Latest.IsForeign
                 && g.Latest.Record.Outcome == AttemptOutcome.Worked
-                && ConditionChecker.Evaluate(g.Latest.Record.Conditions, environment).Status != ConditionStatus.Changed;
+                && ConditionChecker.Evaluate(g.Latest.Record.Conditions, environment).Status is ConditionStatus.Valid or ConditionStatus.NoConditions;
             told |= apply;
             var advice = !apply ? "" : " | " + (g.Members.Count >= 2 ? ApplyWorked : TryWorked);
             var notes = projectRoot is null ? "" : FileNotes.For(g.Latest.Record, projectRoot);
@@ -197,7 +197,8 @@ public sealed class AttemptSearch(AttemptStore store)
         var status = check.Status switch
         {
             ConditionStatus.Valid => "VALID",
-            ConditionStatus.Changed => $"CHANGED ({string.Join(", ", check.Changes)})",
+            ConditionStatus.Changed => $"CHANGED ({string.Join(", ", check.Changes.Concat(check.NotMeasured.Select(n => n + " not measured")))})",
+            ConditionStatus.NotMeasured => $"VERSION NOT MEASURED ({string.Join(", ", check.NotMeasured)})",
             _ => "VALID (no version check)",
         };
 
