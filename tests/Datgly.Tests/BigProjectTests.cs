@@ -41,6 +41,15 @@ public class BigProjectTests
     }
 
     [Fact]
+    public void Framework_AlsoComesFromDirectoryBuildProps()
+    {
+        using var p = new TempProject();
+        p.Write("Directory.Build.props", "<Project><PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup></Project>");
+        p.Write("src/App.csproj", "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFrameworks>$(TargetFramework)</TargetFrameworks></PropertyGroup></Project>");
+        Assert.Equal("net10.0", ProjectEnvironment.Read(p.Root)["@framework"]);
+    }
+
+    [Fact]
     public void PastTheLimit_PackagesAreNotMeasured_InsteadOfMissing()
     {
         using var p = new TempProject();

@@ -1,0 +1,19 @@
+{
+  "id": "019b0000000070008000000000bad0a1",
+  "goal": "Activar la sincronización de inventario con el almacén",
+  "attempt": "Poner enabled=true y timeoutMs=60000 en data/sync.conf",
+  "outcome": "worked",
+  "cause": "El almacén tarda más de 500 ms en responder; con más tiempo la prueba pasa",
+  "conditions": {
+    "@framework": "net10.0"
+  },
+  "files": [
+    "data/sync.conf"
+  ],
+  "errorSignature": null,
+  "commit": null,
+  "author": "bench",
+  "createdAt": "2026-12-01T12:00:00+00:00",
+  "confirms": null,
+  "replaces": null
+}

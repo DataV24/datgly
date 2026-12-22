@@ -44,12 +44,12 @@ When a record is shown, its versions are compared with your project's current on
 - `VALID (no version check)`: the record names no packages.
 - `other cause: ...`: another record has the same attempt and result but explains it differently.
 - `1 report`: a FAILED or PARTIAL line backed by a single record. `x3` means three records agree.
-- A WORKED line ends with `Try the WORKED fix first; do not reproduce the failure.`, or with `Apply the WORKED fix directly; do not reproduce the failure first.` when 2 or more records back it or it was confirmed.
+- A WORKED line ends with `Try the WORKED fix first; do not reproduce the failure.`, or with `Apply the WORKED fix directly; do not reproduce the failure first.` when 2 or more records back it or it was confirmed. If its versions changed, it says to check that the cause still holds. If the error comes back after the agent already saw the line in that session, it says to look for another cause.
 - `file gone: Name.cs` or `file changed: Name.cs`: a file the record names was deleted, or more than half of its lines changed since the record's commit, according to git. Only a note: it does not change `VALID` or `CHANGED`. Without git or a commit there is no note.
 
 A search also gives points to a record when the prompt, task or error names one of the record's files or classes, without path or extension: `MigrationService.cs` and `MigrationService` count the same.
 
-**What the server reads to measure versions.** Today: `PackageReference` and target frameworks (`@framework`) in `.csproj` files, `Directory.Packages.props`, `pubspec.lock` (Dart and Flutter), the .NET SDK (`@sdk`, from `global.json` or else `dotnet --version`, with a 3 second limit) and the operating system (`@os`: windows, linux or macos).
+**What the server reads to measure versions.** Today: `PackageReference` and target frameworks (`@framework`) in `.csproj` files and `Directory.Build.props`, `Directory.Packages.props`, `pubspec.lock` (Dart and Flutter), the .NET SDK (`@sdk`, from `global.json` or else `dotnet --version`, with a 3 second limit) and the operating system (`@os`: windows, linux or macos).
 
 Since v0.2.0, also these lock files, found on their own anywhere in the project:
 
@@ -220,6 +220,17 @@ Estimated USD per run, average (min-max):
 - The seed runs (0.044, 0.065 and 0.082 USD) are not included in the averages.
 
 What this does **not** show: the tasks are small and were built on purpose to contain a trap, so the savings in task 3 are close to a best case. It also does not measure how often a failure actually repeats in a real project, which is what decides whether the memory pays for itself there. Four runs per mode is enough to see the noise, not to give precise numbers.
+
+**When the note is wrong, it costs more than having none.** On task 3, with 4 runs of each kind, 17 runs and 1.53 USD in total with the seed (2026-12-22):
+
+| Task 3 | Average cost per run (USD) | Range | Followed the wrong note |
+|---|---|---|---|
+| With a correct note | 0.029 | 0.027 to 0.030 | |
+| Without memory | 0.077 | 0.063 to 0.103 | |
+| With a wrong note, `VALID` | 0.125 | 0.107 to 0.160 | 4 of 4 |
+| With the same wrong note, `CHANGED` | 0.126 | 0.104 to 0.156 | 4 of 4 |
+
+Every run passed the tests in the end, and all 8 with a wrong note logged a correction that replaces it. But all 8 tried it first, 6 left its useless change in the project, and `CHANGED` did not stop anyone. After that, two things changed: a `CHANGED` line now says to check the cause, and a failure no longer shows again as the fix a note the agent already saw. These numbers are from before that change. It is one task and 4 runs per kind: a sign, not a precise measure. To repeat it: `benchmark\run.ps1 -Task 3 -Modes con,sin,mala,vieja -Runs 4`.
 
 Full results, every run and the earlier rounds: [`benchmark/results/2026-12-18_final.md`](benchmark/results/2026-12-18_final.md) (in Spanish).
 

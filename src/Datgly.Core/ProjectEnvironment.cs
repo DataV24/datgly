@@ -331,7 +331,8 @@ public static partial class ProjectEnvironment
             var name = Path.GetFileName(file);
             try
             {
-                if (name.EndsWith(".csproj", StringComparison.OrdinalIgnoreCase))
+                // Directory.Build.props is a piece of every project below it: many solutions name their framework there.
+                if (name.EndsWith(".csproj", StringComparison.OrdinalIgnoreCase) || name.Equals("Directory.Build.props", StringComparison.OrdinalIgnoreCase))
                     ReadCsproj(file, table);
                 else if (name.Equals("Directory.Packages.props", StringComparison.OrdinalIgnoreCase))
                     ReadPackagesProps(file, table);
@@ -404,7 +405,7 @@ public static partial class ProjectEnvironment
 
     private static readonly string[] VersionFiles =
     [
-        "Directory.Packages.props", "pubspec.lock", "package-lock.json", "pnpm-lock.yaml", "yarn.lock", "uv.lock", "poetry.lock",
+        "Directory.Build.props", "Directory.Packages.props", "pubspec.lock", "package-lock.json", "pnpm-lock.yaml", "yarn.lock", "uv.lock", "poetry.lock",
         "Pipfile.lock", "Cargo.lock", "composer.lock",
     ];
 
@@ -435,7 +436,9 @@ public static partial class ProjectEnvironment
                 case "TargetFramework":
                 case "TargetFrameworks":
                     foreach (var tfm in el.Value.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
-                        table.AddGlobal(FrameworkKey, tfm);
+                        // $(Name) is a property, not a version.
+                        if (!tfm.Contains("$(", StringComparison.Ordinal))
+                            table.AddGlobal(FrameworkKey, tfm);
                     break;
             }
         }

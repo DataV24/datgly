@@ -175,7 +175,7 @@ public sealed class AttemptHook
         SaveFailure(new SessionFailure(sessionId, _now(), fingerprint?.Signature, Clean(command, MaxCommand), Clean(error, MaxErrorLine), fingerprint?.IsGeneric ?? false,
             Clean(reading.Excerpt.Length > 0 ? reading.Excerpt : output, MaxOutput), agent));
 
-        var found = fingerprint is null ? new SearchResult(AttemptSearch.NoResults, []) : Search(null, reading.Excerpt);
+        var found = fingerprint is null ? new SearchResult(AttemptSearch.NoResults, []) : Search(null, reading.Excerpt, alreadyShown: ShownTo(sessionId, agent));
         _usage.Record(FailureTool, error, found.Text, ok: true, new HookSource(sessionId, agent), fingerprint?.Signature, found.Shown);
         if (found.Text == AttemptSearch.NoResults)
             return null;
@@ -217,10 +217,21 @@ public sealed class AttemptHook
         return found.Text == AttemptSearch.NoResults ? null : Context(name, StartHeader, found.Text);
     }
 
-    private SearchResult Search(string? task, string? error, Func<SearchRecord, bool>? hide = null)
+    /// <summary>Whether this agent already saw a record in this session. The usage log is read only if a WORKED line is found.</summary>
+    private Func<AttemptRecord, bool> ShownTo(string sessionId, string? agent)
+    {
+        var ids = new Lazy<HashSet<string>>(() => _usage.ReadAll()
+            .Where(u => sessionId.Length > 0 && u.Session == sessionId && u.Agent == agent)
+            .SelectMany(u => u.Shown ?? [])
+            .Select(s => s.Id)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase));
+        return r => ids.Value.Contains(r.Id);
+    }
+
+    private SearchResult Search(string? task, string? error, Func<SearchRecord, bool>? hide = null, Func<AttemptRecord, bool>? alreadyShown = null)
     {
         var all = _store.LoadForSearch();
-        return AttemptSearch.FindDetailed(all, task, error, shown => ProjectEnvironment.ReadFor(_store.ProjectRoot, shown, VersionLimit), _store.ProjectRoot, hide);
+        return AttemptSearch.FindDetailed(all, task, error, shown => ProjectEnvironment.ReadFor(_store.ProjectRoot, shown, VersionLimit), _store.ProjectRoot, hide, alreadyShown);
     }
 
     /// <summary>agent_id comes only from a subagent or an in-process teammate. A teammate in its own pane has its own session.</summary>

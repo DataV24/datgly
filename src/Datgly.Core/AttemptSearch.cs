@@ -23,6 +23,15 @@ public sealed class AttemptSearch(AttemptStore store)
     public const string ApplyWorked = "Apply the WORKED fix directly; do not reproduce the failure first.";
     public const string TryWorked = "Try the WORKED fix first; do not reproduce the failure.";
 
+    /// <summary>
+    /// For a WORKED line of mine whose versions changed. In the benchmark with a wrong note, CHANGED alone did not help:
+    /// 4 of 4 agents followed it, as many as with VALID.
+    /// </summary>
+    public const string CheckWorked = "Versions changed: check that the cause still holds before applying it.";
+
+    /// <summary>Instead of advice, when the error comes after the agent already saw the line. A note that is wrong was shown again as the fix.</summary>
+    public const string AlreadyShown = "Already shown in this session: if you applied it and this error is still here, it is not the fix; look for another cause.";
+
     /// <summary>My records that no other record of mine replaces.</summary>
     public static List<AttemptRecord> Current(IReadOnlyCollection<AttemptRecord> mine)
     {
@@ -61,9 +70,11 @@ public sealed class AttemptSearch(AttemptStore store)
         IReadOnlyDictionary<string, string> environment, string? projectRoot = null, Func<SearchRecord, bool>? hide = null) =>
         FindDetailed(all, task, error, _ => environment, projectRoot, hide);
 
-    /// <summary>With <paramref name="measure"/>, versions are measured only if something is found, and only for the records shown.</summary>
+    /// <summary>With <paramref name="measure"/>, versions are measured only if something is found, and only for the records shown.
+    /// A WORKED record that <paramref name="alreadyShown"/> accepts gets no advice to apply it.</summary>
     public static SearchResult FindDetailed(IReadOnlyList<SearchRecord> all, string? task, string? error,
-        Func<IReadOnlyList<AttemptRecord>, IReadOnlyDictionary<string, string>> measure, string? projectRoot = null, Func<SearchRecord, bool>? hide = null)
+        Func<IReadOnlyList<AttemptRecord>, IReadOnlyDictionary<string, string>> measure, string? projectRoot = null, Func<SearchRecord, bool>? hide = null,
+        Func<AttemptRecord, bool>? alreadyShown = null)
     {
         var none = new SearchResult(NoResults, []);
 
@@ -168,11 +179,20 @@ public sealed class AttemptSearch(AttemptStore store)
         var told = false;
         var lines = groups.Select(g =>
         {
-            var apply = !told && !g.Latest.IsForeign
-                && g.Latest.Record.Outcome == AttemptOutcome.Worked
-                && ConditionChecker.Evaluate(g.Latest.Record.Conditions, environment).Status is ConditionStatus.Valid or ConditionStatus.NoConditions;
-            told |= apply;
-            var advice = !apply ? "" : " | " + (g.Members.Count(m => !m.IsForeign) >= 2 ? ApplyWorked : TryWorked);
+            var advice = "";
+            if (!g.Latest.IsForeign && g.Latest.Record.Outcome == AttemptOutcome.Worked)
+            {
+                var status = ConditionChecker.Evaluate(g.Latest.Record.Conditions, environment).Status;
+                if (alreadyShown?.Invoke(g.Latest.Record) == true)
+                    advice = " | " + AlreadyShown;
+                else if (status == ConditionStatus.Changed)
+                    advice = " | " + CheckWorked;
+                else if (!told && status is (ConditionStatus.Valid or ConditionStatus.NoConditions))
+                {
+                    told = true;
+                    advice = " | " + (g.Members.Count(m => !m.IsForeign) >= 2 ? ApplyWorked : TryWorked);
+                }
+            }
             var notes = projectRoot is null ? "" : FileNotes.For(g.Latest.Record, projectRoot);
             return FormatLine(g.Latest.Record, g.Members, environment, notes + advice);
         }).ToList();

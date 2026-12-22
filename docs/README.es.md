@@ -27,11 +27,11 @@ Ejemplo de respuesta de `find_attempts`:
 
 `VALID` significa que las versiones son las mismas que cuando se registró: las condiciones coinciden, no que el diagnóstico sea correcto. No lo repitas a ciegas; reintenta solo si tienes una razón. `CHANGED (Paquete 9.0.4->10.0.1)` significa que algo cambió y se puede reintentar; no dice que ahora funcione, porque el cambio puede no tener nada que ver con el fallo. `VERSION NOT MEASURED (@sdk)` significa que no se pudo leer la versión a tiempo (un comando lento o, en un hook, un proyecto muy grande), así que no se sabe si cambió. `VALID (no version check)` significa que el registro no tiene condiciones, así que no hay versiones que comparar.
 
-`other cause: ...` significa que otro registro tiene el mismo intento y resultado pero lo explica de otra forma. `1 report` aparece en una línea FAILED o PARTIAL que tiene un solo registro; `x3` significa que tres registros coinciden. La primera línea propia `WORKED` que siga siendo válida termina en `Try the WORKED fix first; do not reproduce the failure.`, o en `Apply the WORKED fix directly; do not reproduce the failure first.` si la respaldan 2 o más registros o fue confirmada.
+`other cause: ...` significa que otro registro tiene el mismo intento y resultado pero lo explica de otra forma. `1 report` aparece en una línea FAILED o PARTIAL que tiene un solo registro; `x3` significa que tres registros coinciden. La primera línea propia `WORKED` que siga siendo válida termina en `Try the WORKED fix first; do not reproduce the failure.`, o en `Apply the WORKED fix directly; do not reproduce the failure first.` si la respaldan 2 o más registros o fue confirmada. Si sus versiones cambiaron, la línea pide comprobar que la causa siga siendo cierta. Si el error vuelve después de que el agente ya vio la línea en esa sesión, pide buscar otra causa.
 
 Si un archivo de `files` ya no existe, la línea agrega `file gone: Nombre.cs`; si cambió más de la mitad de sus líneas desde el commit del registro, según git, agrega `file changed: Nombre.cs`. Es solo una nota: no cambia `VALID` ni `CHANGED`. Sin git o sin commit no agrega nada. La búsqueda también suma puntos a un registro cuando el prompt, la tarea o el error nombran uno de sus archivos o clases, sin ruta ni extensión: `MigrationService.cs` y `MigrationService` cuentan igual.
 
-**Qué lee el servidor para medir versiones.** Hoy: los `PackageReference` y los target frameworks (`@framework`) de los `.csproj`, `Directory.Packages.props`, `pubspec.lock` (Dart y Flutter), el SDK de .NET (`@sdk`, de `global.json` o, si no hay, de `dotnet --version` con límite de 3 segundos) y el sistema operativo (`@os`: windows, linux o macos).
+**Qué lee el servidor para medir versiones.** Hoy: los `PackageReference` y los target frameworks (`@framework`) de los `.csproj` y de `Directory.Build.props`, `Directory.Packages.props`, `pubspec.lock` (Dart y Flutter), el SDK de .NET (`@sdk`, de `global.json` o, si no hay, de `dotnet --version` con límite de 3 segundos) y el sistema operativo (`@os`: windows, linux o macos).
 
 Desde v0.2.0, también estos archivos lock, que se detectan solos en cualquier carpeta del proyecto:
 
@@ -334,7 +334,7 @@ Cambia `English` por el idioma en que se escriben los pedidos en ese proyecto: l
 
 ## Resultados
 
-El benchmark de [`benchmark/`](../benchmark) corre Claude Code sin interfaz en tres tareas chicas de un proyecto .NET de ejemplo, con y sin Datgly. Con 4 corridas por modo y Claude Sonnet, el costo promedio bajó 17 % en total y 51 % en la tarea 3, la única donde la trampa es cara de descubrir; la tarea 1 quedó igual y la de control, dentro del ruido. Detalle y límites en el [README en inglés](../README.md#results) y en [`benchmark/results/2026-12-18_final.md`](../benchmark/results/2026-12-18_final.md).
+El benchmark de [`benchmark/`](../benchmark) corre Claude Code sin interfaz en tres tareas chicas de un proyecto .NET de ejemplo, con y sin Datgly. Con 4 corridas por modo y Claude Sonnet, el costo promedio bajó 17 % en total y 51 % en la tarea 3, la única donde la trampa es cara de descubrir; la tarea 1 quedó igual y la de control, dentro del ruido. Con una nota equivocada, la tarea 3 costó cerca de 60 % más que sin memoria y los 8 agentes la siguieron, aunque 4 la vieron marcada `CHANGED`. Detalle y límites en el [README en inglés](../README.md#results) y en [`benchmark/results/2026-12-18_final.md`](../benchmark/results/2026-12-18_final.md).
 
 ## Estado
 

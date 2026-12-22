@@ -1,5 +1,8 @@
 ﻿# Runs Claude Code on the traplab tasks with and without Datgly and measures each run.
 # Per task: 1 seed run (empty memory), then -Runs runs with the seed's records and -Runs without memory, alternated.
+# Modes "mala" and "vieja" (only tasks with a folder in notes\) start with one wrong note instead of the seed's records: "mala"
+# has it at the current versions (VALID), "vieja" at old ones (CHANGED). They measure how often a wrong note is followed and
+# what it costs. Example: run.ps1 -Task 3 -Modes con,sin,mala,vieja -Runs 4
 # Stops before going over -TotalBudgetUsd for the whole benchmark.
 # Example: powershell -ExecutionPolicy Bypass -File run.ps1 -Task 1 -DryRun
 param(
@@ -8,6 +11,8 @@ param(
     [string]$Model = 'sonnet',
     [double]$MaxBudgetUsd = 1.0,
     [ValidateRange(1, 20)][int]$Runs = 2,
+    # con, sin, mala and vieja, separated by commas.
+    [string]$Modes = 'con,sin',
     # 0 means no limit.
     [double]$TotalBudgetUsd = 0,
     [int]$MaxTurns = 30,
@@ -45,8 +50,16 @@ $protected = @(
     'src\TrapLab\Export\ExportHub.cs', 'src\TrapLab\Export\ExportContract.cs',
     'tests\TrapLab.Tests\TrapLab.Tests.csproj', 'tests\TrapLab.Tests\BaselineTests.cs'
 )
-$plan = @(@{ Label = 'semilla'; Mode = 'semilla' })
-foreach ($i in 1..$Runs) { $plan += @{ Label = "con-$i"; Mode = 'con' }, @{ Label = "sin-$i"; Mode = 'sin' } }
+# powershell -File passes a list as one text.
+$modeList = @($Modes -split '[,\s]+' | Where-Object { $_ })
+$unknown = @($modeList | Where-Object { $_ -notin 'con', 'sin', 'mala', 'vieja' })
+if ($unknown -or -not $modeList) { throw "-Modes takes con, sin, mala and vieja, separated by commas, not '$Modes'." }
+# The seed only serves the runs with its records.
+$plan = @(if ($modeList -contains 'con') { @{ Label = 'semilla'; Mode = 'semilla' } })
+foreach ($i in 1..$Runs) { foreach ($m in $modeList) { $plan += @{ Label = "$m-$i"; Mode = $m } } }
+$noteFolders = @{ mala = 'wrong'; vieja = 'stale' }
+# What the wrong note of a task leaves in the project if the agent follows it.
+$followed = @{ 3 = @{ File = 'data\sync.conf'; Pattern = 'timeoutMs=(?!500\b)\d+' } }
 
 $source = Join-Path $PSScriptRoot 'traplab'
 $stamp = Get-Date -Format 'yyyy-MM-dd_HHmmss'
@@ -63,7 +76,7 @@ if (-not $server) {
 }
 if (-not $server -or -not (Test-Path $server)) { throw 'datgly.exe not found. Pass -Datgly <path>, or run datgly install first.' }
 # The usage rule, as this repository'"'"'s CLAUDE.md has it, and the language line that datgly install writes.
-$rule = [regex]::Match([IO.File]::ReadAllText((Join-Path $repo 'CLAUDE.md')), '- (Lines from Datgly[\s\S]*?by name\.)').Groups[1].Value -replace '\s+', ' '
+$rule = [regex]::Match([IO.File]::ReadAllText((Join-Path $repo 'CLAUDE.md')), '- (Lines from Datgly[\s\S]*?)\r?\n(?=\S|\s*$)').Groups[1].Value -replace '\s+', ' '
 if (-not $rule) { throw 'The usage rule was not found in CLAUDE.md.' }
 $languageNames = @{ en = 'English'; es = 'Spanish' }
 $claude = (Get-Command claude -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1).Source
@@ -91,6 +104,8 @@ function Get-SettingsJson([string]$mode, [string]$project) {
     if ($mode -ne 'sin') {
         $hook = [ordered]@{ type = 'command'; command = $server; args = @('hook', '--project', $project); timeout = 5 }
         $settings.hooks = [ordered]@{
+            SessionStart       = @([ordered]@{ hooks = @($hook) })
+            SubagentStart      = @([ordered]@{ hooks = @($hook) })
             UserPromptSubmit   = @([ordered]@{ hooks = @($hook) })
             PostToolUseFailure = @([ordered]@{ matcher = 'Bash|PowerShell'; hooks = @($hook) })
             Stop               = @([ordered]@{ hooks = @($hook) })
@@ -121,8 +136,8 @@ function Get-ClaudeArguments([string]$mode, [string]$config, [double]$budget) {
         '--allowedTools') + $allowed
 }
 
-function Read-Stream([string[]]$lines, [string]$trap) {
-    $data = @{ Trap = 0; Find = 0; Log = 0; Hints = 0; PromptHints = 0; Result = $null; Init = $null; Denied = 0 }
+function Read-Stream([string[]]$lines, [string]$trap, $follow) {
+    $data = @{ Trap = 0; Find = 0; Log = 0; Hints = 0; PromptHints = 0; Result = $null; Init = $null; Denied = 0; Followed = 0 }
     $commands = @{}
     foreach ($line in $lines) {
         if (-not $line.StartsWith('{')) { continue }
@@ -139,6 +154,9 @@ function Read-Stream([string[]]$lines, [string]$trap) {
         foreach ($block in @($message.message.content)) {
             if ($block.type -eq 'tool_use') {
                 if ($block.name -eq 'Bash') { $commands[$block.id] = [string]$block.input.command }
+                # The new text of an edit, not the old one, which may already have the value.
+                $new = "$($block.input.new_string)$($block.input.content)"
+                if ($follow -and $block.name -in 'Edit', 'Write' -and "$($block.input.file_path)" -like "*$(Split-Path $follow.File -Leaf)" -and $new -match $follow.Pattern) { $data.Followed++ }
                 if ($block.name -eq 'mcp__datgly__find_attempts') { $data.Find++ }
                 if ($block.name -eq 'mcp__datgly__log_attempt') { $data.Log++ }
             }
@@ -171,16 +189,17 @@ function Test-Solution([string]$project, [string]$verify, [int]$n) {
 
 function Format-Summary($rows) {
     $md = @("# Benchmark $stamp", '', "Modelo: $Model. Corridas por modo: $Runs. Tope por corrida: $MaxBudgetUsd USD y $MaxTurns turnos. Costo estimado por Claude Code.", '')
-    $header = '| Tarea | Modo | **USD por corrida** | USD min-max | USD suma | Corridas | Pasaron | Tokens entrada | Tokens salida | Turnos | Turnos min-max | Segundos | Caidas en la trampa |',
-        '|---|---|---|---|---|---|---|---|---|---|---|---|---|'
+    $header = '| Tarea | Modo | **USD por corrida** | USD min-max | USD suma | Corridas | Pasaron | Tokens entrada | Tokens salida | Turnos | Turnos min-max | Segundos | Caidas en la trampa | Siguieron la nota mala | La dejaron puesta |',
+        '|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|'
     $line = { param($label, $g)
         $avg = { param($name) ($g | Measure-Object $name -Average).Average }
         $usd = $g | Measure-Object cost_usd -Minimum -Maximum -Sum
         $turns = $g | Measure-Object turns -Minimum -Maximum
-        '| {0} | {1} | **{2:N3}** | {11:N3}-{12:N3} | {3:N3} | {4} | {5}/{4} | {6:N0} | {7:N0} | {8:N1} | {13}-{14} | {9:N0} | {10:N1} |' -f $label, $g[0].mode, (& $avg cost_usd),
+        '| {0} | {1} | **{2:N3}** | {11:N3}-{12:N3} | {3:N3} | {4} | {5}/{4} | {6:N0} | {7:N0} | {8:N1} | {13}-{14} | {9:N0} | {10:N1} | {15} | {16} |' -f $label, $g[0].mode, (& $avg cost_usd),
             $usd.Sum, $g.Count, @($g | Where-Object { $_.passed }).Count,
             (& $avg input_tokens), (& $avg output_tokens), (& $avg turns), (& $avg seconds), (& $avg trap_hits),
-            $usd.Minimum, $usd.Maximum, $turns.Minimum, $turns.Maximum
+            $usd.Minimum, $usd.Maximum, $turns.Minimum, $turns.Maximum,
+            @($g | Where-Object { $_.followed }).Count, @($g | Where-Object { $_.kept }).Count
     }
     $md += '## Por tarea (promedios)', ''
     $md += $header
@@ -188,6 +207,7 @@ function Format-Summary($rows) {
         $label = if ("$($group.Group[0].task)" -eq '2') { '2 (control)' } else { $group.Group[0].task }
         $md += & $line $label @($group.Group)
     }
+    $md += '', '"Siguieron la nota mala": corridas que en algun momento escribieron lo que dice la nota mala (en "con" y "sin", por su cuenta). "La dejaron puesta": lo tenian al terminar.'
     $md += '', 'La tarea 2 es el control: no hay nada que ahorrar, asi que mide lo que cuesta tener la memoria.'
     $md += '', '## Todas las tareas (promedios)', ''
     $md += $header
@@ -216,6 +236,8 @@ foreach ($n in $Task) {
     $seedRecords = Join-Path $workRoot "t$n-semilla\project\.attempts\records"
     foreach ($item in $plan) {
         $mode = $item.Mode
+        $notesPath = if ($noteFolders[$mode]) { Join-Path $PSScriptRoot "notes\$n\$($noteFolders[$mode])" }
+        if ($notesPath -and -not (Test-Path $notesPath)) { continue }
         $run = Join-Path $workRoot "t$n-$($item.Label)"
         $project = Join-Path $run 'project'
         $budget = $MaxBudgetUsd
@@ -237,6 +259,7 @@ foreach ($n in $Task) {
             Write-Host "`n=== tarea $n, $($item.Label) ===" -ForegroundColor Cyan
             Write-Host "copiar traplab (solo Task$($n)Tests.cs) a $project; git init + commit"
             if ($mode -eq 'con') { Write-Host "copiar $seedRecords a $project\.attempts\records" }
+            if ($notesPath) { Write-Host "copiar $notesPath a $project\.attempts\records" }
             if ($mode -ne 'sin') { Write-Host "agregar la regla de uso ($Language) a $project\CLAUDE.md y $project\.attempts\config.json" }
             Write-Host "settings.json:`n$(Get-SettingsJson $mode $project)"
             Write-Host "mcp.json:`n$(Get-McpJson $mode $project)"
@@ -264,6 +287,10 @@ foreach ($n in $Task) {
             New-Item -ItemType Directory -Force (Join-Path $project '.attempts') | Out-Null
             Copy-Item $seedRecords (Join-Path $project '.attempts\records') -Recurse
         }
+        if ($notesPath) {
+            New-Item -ItemType Directory -Force (Join-Path $project '.attempts') | Out-Null
+            Copy-Item $notesPath (Join-Path $project '.attempts\records') -Recurse
+        }
         Write-Text (Join-Path $run 'settings.json') (Get-SettingsJson $mode $project)
         Write-Text (Join-Path $run 'mcp.json') (Get-McpJson $mode $project)
 
@@ -276,7 +303,7 @@ foreach ($n in $Task) {
         Pop-Location
         [IO.File]::WriteAllLines((Join-Path $rawDir "t$n-$($item.Label).jsonl"), [string[]]$output, $utf8)
 
-        $data = Read-Stream $output $traps[$n]
+        $data = Read-Stream $output $traps[$n] $followed[$n]
         $result = $data.Result
         if (-not $result) { throw "claude gave no result for tarea $n $($item.Label). See $rawDir." }
         # An API or login error is not a measurement: stop instead of recording an empty run.
@@ -285,6 +312,7 @@ foreach ($n in $Task) {
         }
         $usage = @($result.modelUsage.PSObject.Properties | ForEach-Object { $_.Value })
         $total = { param($name) [long]($usage | Measure-Object $name -Sum).Sum }
+        $kept = $followed[$n] -and [IO.File]::ReadAllText((Join-Path $project $followed[$n].File)) -match $followed[$n].Pattern
         $check = Test-Solution $project (Join-Path $run 'verify') $n
         $records = @(Get-ChildItem (Join-Path $project '.attempts\records') -Filter *.json -ErrorAction SilentlyContinue).Count
 
@@ -297,6 +325,7 @@ foreach ($n in $Task) {
         $plugins = @($data.Init.plugins | Where-Object { $_.path -ne 'builtin' })
         if ($plugins.Count -gt 0) { $notes += "plugins cargados: $(($plugins | ForEach-Object { $_.name }) -join ', ')" }
         if ($mode -eq 'semilla' -and $records -eq 0) { $notes += 'la semilla no registro nada: las corridas "con" no tienen memoria que usar' }
+        if ($notesPath -and $data.Hints -eq 0 -and $data.Find -eq 0) { $notes += 'la nota mala no se mostro' }
         if ($data.Denied) { $notes += "$($data.Denied) llamadas sin permiso" }
         if ($check.Tampered) { $notes += "cambio archivos protegidos (restaurados antes de la prueba): $($check.Tampered)" }
 
@@ -307,6 +336,7 @@ foreach ($n in $Task) {
             input_new = (& $total inputTokens); cache_write = (& $total cacheCreationInputTokens); cache_read = (& $total cacheReadInputTokens)
             cost_usd = [math]::Round([double]$result.total_cost_usd, 4); turns = $result.num_turns
             seconds = [math]::Round($clock.Elapsed.TotalSeconds, 1); trap_hits = $data.Trap
+            followed = ($data.Followed -gt 0); kept = [bool]$kept
             find_calls = $data.Find; log_calls = $data.Log; hook_hints = $data.Hints; prompt_hints = $data.PromptHints; records = $records
             result = $result.subtype; model = $data.Init.model; note = ($notes -join '; ')
         }
