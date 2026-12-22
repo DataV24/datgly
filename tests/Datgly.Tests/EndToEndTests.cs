@@ -22,12 +22,12 @@ public class EndToEndTests
         return ProcessRunner.Run(info, TimeSpan.FromSeconds(seconds), stdin);
     }
 
-    [FactOn("windows", "linux")]
+    [FactOn("windows", "linux", "macos")]
     public async Task PublishedExe_Installs_AndAnswersAHook()
     {
         using var s = new InstallSandbox();
         var publish = Path.Combine(s.Root, "publish");
-        var rid = (OperatingSystem.IsWindows() ? "win-" : "linux-") + (RuntimeInformation.OSArchitecture == Architecture.Arm64 ? "arm64" : "x64");
+        var rid = (OperatingSystem.IsWindows() ? "win-" : OperatingSystem.IsMacOS() ? "osx-" : "linux-") + (RuntimeInformation.OSArchitecture == Architecture.Arm64 ? "arm64" : "x64");
         var built = Run("dotnet", ["publish", Path.Combine(RepoRoot(), "src", "Datgly", "Datgly.csproj"), "-c", "Release", "-r", rid,
             "--self-contained", "-p:PublishSingleFile=true", "-p:Version=0.0.1-e2e", "-o", publish, "--nologo"], seconds: 600);
         Assert.True(built.ExitCode == 0, built.Message);

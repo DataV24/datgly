@@ -61,5 +61,8 @@ public class WrongNoteTests
         var line = new AttemptSearch(store).Find("Turn on the inventory sync", null);
         Assert.Contains("CHANGED", line);
         Assert.EndsWith(AttemptSearch.CheckWorked, line);
+
+        Assert.Contains(AttemptSearch.CheckWorked, Prompt(p));
+        Assert.Contains(AttemptSearch.CheckAgain, Failure(p));
     }
 }

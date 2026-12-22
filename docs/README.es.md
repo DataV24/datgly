@@ -70,13 +70,13 @@ Cada registro es un archivo JSON propio en `.attempts/records/` dentro del proye
 
 ## Requisitos
 
-- Windows 10 u 11 de 64 bits, o Linux x64. Mac llegará después.
+- Windows 10 u 11 de 64 bits, o Linux x64. En Mac se está probando y todavía no hay descarga.
 - [Claude Code](https://code.claude.com/docs), en la terminal o en la pestaña Code de la app de escritorio de Claude.
 - git (opcional; sin git, el commit queda vacío y el autor es `unknown`)
 
 `datgly.exe` (Windows) y `datgly-linux-x64` (Linux) son un solo archivo autocontenido: no necesitan .NET instalado.
 
-Las herramientas MCP funcionan con cualquier cliente MCP que levante un servidor stdio local. Los hooks son propios de Claude Code.
+Las herramientas MCP funcionan con cualquier cliente MCP que levante un servidor stdio local. Los hooks son propios de Claude Code. [Cómo usarlo con Codex CLI, Cursor y otros](other-clients.md) (en inglés).
 
 ## Instalarlo en un proyecto
 

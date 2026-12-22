@@ -1,12 +1,12 @@
 namespace Datgly.Core;
 
 /// <summary>
-/// How Datgly compares file paths. The one place that decides it: Windows ignores case, Linux does not.
-/// macOS ignores case by default; decide here when it is supported.
+/// How Datgly compares file paths. The one place that decides it: Windows and macOS ignore case (macOS unless the
+/// disk was formatted otherwise), Linux does not.
 /// </summary>
 public static class PathComparison
 {
-    public static bool IgnoresCase => OperatingSystem.IsWindows();
+    public static bool IgnoresCase => OperatingSystem.IsWindows() || OperatingSystem.IsMacOS();
 
     public static StringComparison Comparison => IgnoresCase ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
 

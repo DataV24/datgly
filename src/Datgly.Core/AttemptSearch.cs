@@ -32,6 +32,12 @@ public sealed class AttemptSearch(AttemptStore store)
     /// <summary>Instead of advice, when the error comes after the agent already saw the line. A note that is wrong was shown again as the fix.</summary>
     public const string AlreadyShown = "Already shown in this session: if you applied it and this error is still here, it is not the fix; look for another cause.";
 
+    /// <summary>
+    /// Both at once. In the second benchmark round AlreadyShown took the place of CheckWorked after the first failure, and
+    /// 2 of 4 agents that had not applied the old note yet did so right then.
+    /// </summary>
+    public const string CheckAgain = "Versions changed, and the error is still here: do not apply it unless you verify its cause first; if you already applied it, undo it and look for another cause.";
+
     /// <summary>My records that no other record of mine replaces.</summary>
     public static List<AttemptRecord> Current(IReadOnlyCollection<AttemptRecord> mine)
     {
@@ -184,7 +190,7 @@ public sealed class AttemptSearch(AttemptStore store)
             {
                 var status = ConditionChecker.Evaluate(g.Latest.Record.Conditions, environment).Status;
                 if (alreadyShown?.Invoke(g.Latest.Record) == true)
-                    advice = " | " + AlreadyShown;
+                    advice = " | " + (status == ConditionStatus.Changed ? CheckAgain : AlreadyShown);
                 else if (status == ConditionStatus.Changed)
                     advice = " | " + CheckWorked;
                 else if (!told && status is (ConditionStatus.Valid or ConditionStatus.NoConditions))

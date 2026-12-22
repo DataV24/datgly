@@ -107,13 +107,13 @@ Search compares words. A short list of common programming words lets a search in
 
 ## Requirements
 
-- Windows 10 or 11 (64-bit), or Linux x64. macOS will come later.
+- Windows 10 or 11 (64-bit), or Linux x64. macOS is being tested and has no download yet.
 - [Claude Code](https://code.claude.com/docs), in the terminal or in the Code tab of the Claude desktop app.
 - git (optional, but without it records have no commit and the author is `unknown`).
 
 `datgly.exe` (Windows) and `datgly-linux-x64` (Linux) are single, self-contained files: they do not need .NET installed.
 
-The MCP tools work with any MCP client that runs a local stdio server. The hooks are specific to Claude Code.
+The MCP tools work with any MCP client that runs a local stdio server. The hooks are specific to Claude Code. [How to use it with Codex CLI, Cursor and others](docs/other-clients.md).
 
 ## Install
 
@@ -230,7 +230,7 @@ What this does **not** show: the tasks are small and were built on purpose to co
 | With a wrong note, `VALID` | 0.125 | 0.107 to 0.160 | 4 of 4 |
 | With the same wrong note, `CHANGED` | 0.126 | 0.104 to 0.156 | 4 of 4 |
 
-Every run passed the tests in the end, and all 8 with a wrong note logged a correction that replaces it. But all 8 tried it first, 6 left its useless change in the project, and `CHANGED` did not stop anyone. After that, two things changed: a `CHANGED` line now says to check the cause, and a failure no longer shows again as the fix a note the agent already saw. These numbers are from before that change. It is one task and 4 runs per kind: a sign, not a precise measure. To repeat it: `benchmark\run.ps1 -Task 3 -Modes con,sin,mala,vieja -Runs 4`.
+Every run passed the tests in the end, and all 8 with a wrong note logged a correction that replaces it. But all 8 tried it first, 6 left its useless change in the project, and `CHANGED` did not stop anyone. After that, two things changed: a `CHANGED` line now says to check the cause, and a failure no longer shows again as the fix a note the agent already saw. The table is from before that change. In a second round with it (13 runs, 1.15 USD), 2 of 4 followed the `CHANGED` note and none left its change in the project, but 4 of 4 still followed the `VALID` one, and the cost stayed about the same (0.124 and 0.114). So a wrong note that still looks valid is the main risk of this memory: review yours with `datgly list` now and then. It is one task and 4 runs per kind: a sign, not a precise measure. To repeat it: `benchmark\run.ps1 -Task 3 -Modes con,sin,mala,vieja -Runs 4`.
 
 Full results, every run and the earlier rounds: [`benchmark/results/2026-12-18_final.md`](benchmark/results/2026-12-18_final.md) (in Spanish).
 
