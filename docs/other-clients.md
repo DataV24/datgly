@@ -6,7 +6,7 @@ Any client that starts a local stdio server can use Datgly's two tools, `find_at
 
 ## 1. Put the program somewhere it stays
 
-Download it as the [README](../README.md#install) says and move it to a folder of its own, for example `C:\Tools\datgly\datgly.exe`, or `~/bin/datgly` on Linux. In the examples, replace that path and the one of your project. If you also use Claude Code, you can use the copy in `~/.datgly/bin/<version>/`, but its path changes with each version.
+Download it as the [README](../README.md#install) says and move it to a folder of its own, for example `C:\Tools\datgly\datgly.exe`, or `~/bin/datgly` on Linux and Mac. In the examples, replace that path and the one of your project. If you also use Claude Code, you can use the copy in `~/.datgly/bin/<version>/`, but its path changes with each version.
 
 ## 2. Register the server
 

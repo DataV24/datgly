@@ -6,7 +6,7 @@ A version-aware memory of what your coding agents already tried.
 
 ## Ayuda a probar Datgly
 
-Estoy midiendo qué tan eficaz es Datgly en proyectos reales. Si usas Claude Code en Windows o Linux x64 (Mac llegará después), puedes ayudar:
+Estoy midiendo qué tan eficaz es Datgly en proyectos reales. Si usas Claude Code en Windows, en Linux x64 o en una Mac con Apple Silicon, puedes ayudar:
 
 1. [Instálalo](#instalarlo-en-un-proyecto) en un proyecto tuyo y úsalo como siempre durante una o dos semanas.
 2. Corre `datgly stats --project <carpeta>`. Solo imprime números, nunca el texto de tus búsquedas ni de tus registros.
@@ -70,11 +70,11 @@ Cada registro es un archivo JSON propio en `.attempts/records/` dentro del proye
 
 ## Requisitos
 
-- Windows 10 u 11 de 64 bits, o Linux x64. En Mac se está probando y todavía no hay descarga.
+- Windows 10 u 11 de 64 bits, Linux x64, o una Mac con Apple Silicon (M1 o posterior).
 - [Claude Code](https://code.claude.com/docs), en la terminal o en la pestaña Code de la app de escritorio de Claude.
 - git (opcional; sin git, el commit queda vacío y el autor es `unknown`)
 
-`datgly.exe` (Windows) y `datgly-linux-x64` (Linux) son un solo archivo autocontenido: no necesitan .NET instalado.
+`datgly.exe` (Windows), `datgly-linux-x64` (Linux) y `datgly-osx-arm64` (Mac) son un solo archivo autocontenido: no necesitan .NET instalado.
 
 Las herramientas MCP funcionan con cualquier cliente MCP que levante un servidor stdio local. Los hooks son propios de Claude Code. [Cómo usarlo con Codex CLI, Cursor y otros](other-clients.md) (en inglés).
 
@@ -87,13 +87,13 @@ Las herramientas MCP funcionan con cualquier cliente MCP que levante un servidor
    .\datgly.exe install --project "C:\ruta\a\tu\proyecto" --language es
    ```
 
-   Para ver antes cada archivo que crearía o cambiaría, agrega `--dry-run` (después de la v0.3.1): no cambia nada.
+   Para ver antes cada archivo que crearía o cambiaría, agrega `--dry-run`: no cambia nada.
 
 3. Abre una sesión nueva de Claude Code en ese proyecto (si tenías una abierta ahí, ciérrala primero).
 
 `datgly install`:
 
-- se copia a `%USERPROFILE%\.datgly\bin\<versión>\datgly.exe` (`~/.datgly/bin/<versión>/datgly` en Linux) y registra esa copia, así puedes mover o borrar el .exe que descargaste. Si ya hay otra compilación distinta con la misma versión, usa `bin\<versión>-<hash>\`;
+- se copia a `%USERPROFILE%\.datgly\bin\<versión>\datgly.exe` (`~/.datgly/bin/<versión>/datgly` en Linux y Mac) y registra esa copia, así puedes mover o borrar el .exe que descargaste. Si ya hay otra compilación distinta con la misma versión, usa `bin\<versión>-<hash>\`;
 - registra el servidor MCP `datgly` con alcance local (`claude mcp add`, corrido desde la carpeta del proyecto) y `serve --project <tu proyecto>`;
 - si no encuentra `claude` en el `PATH`, por ejemplo en alguien que solo usa la app de escritorio, escribe el servidor en `.mcp.json` del proyecto y lo aprueba en `.claude/settings.local.json` con `enabledMcpjsonServers`, así Claude Code no pregunta. Si igual pide aprobar el servidor `datgly` la primera vez, apruébalo; si aparece como pendiente de aprobación, abre `claude` una vez en esa carpeta. Si el `.mcp.json` del proyecto está en git, se detiene sin cambiar nada, porque es un archivo compartido;
 - agrega los hooks a `.claude/settings.local.json` sin borrar lo que ya tenga;
@@ -143,6 +143,18 @@ chmod +x datgly-linux-x64
 
 Para revisar la descarga: `curl -LO https://github.com/DataV24/datgly/releases/latest/download/datgly-linux-x64.sha256 && sha256sum -c datgly-linux-x64.sha256`. Los demás comandos son iguales con `./datgly-linux-x64` en vez de `.\datgly.exe`, por ejemplo `./datgly-linux-x64 uninstall --project ~/ruta/a/tu/proyecto`. La instalación lo copia a `~/.datgly/bin/<versión>/datgly`, con permiso de ejecución.
 
+### Mac
+
+Para Macs con Apple Silicon. Descárgalo desde la terminal e instálalo igual:
+
+```bash
+curl -LO https://github.com/DataV24/datgly/releases/latest/download/datgly-osx-arm64
+chmod +x datgly-osx-arm64
+./datgly-osx-arm64 install --project ~/ruta/a/tu/proyecto --language es
+```
+
+El archivo no está notarizado por Apple. Si lo descargas con el navegador, macOS puede bloquearlo; `xattr -d com.apple.quarantine datgly-osx-arm64` quita esa marca. Para revisar la descarga: `curl -LO https://github.com/DataV24/datgly/releases/latest/download/datgly-osx-arm64.sha256 && shasum -a 256 -c datgly-osx-arm64.sha256`. Lo demás es como en Linux.
+
 ## Comandos
 
 | Comando | Qué hace |
@@ -175,7 +187,7 @@ Después de `datgly install`, abre una sesión nueva de Claude Code, escribe `/m
 
 ## Compilar desde el código
 
-Con el SDK de .NET 10, en Windows o Linux:
+Con el SDK de .NET 10, en Windows, Linux o macOS:
 
 ```powershell
 dotnet build
@@ -185,15 +197,15 @@ dotnet build
 dotnet test
 ```
 
-Las pruebas incluyen una de punta a punta que publica Datgly como el Release (`datgly.exe` en Windows, `datgly` en Linux), lo instala en una carpeta temporal y le manda `{}` como hook. Las pruebas que solo tienen sentido en un sistema salen como omitidas en el otro. Para publicarlo tú:
+Las pruebas incluyen una de punta a punta que publica Datgly como el Release (`datgly.exe` en Windows, `datgly` en Linux y macOS), lo instala en una carpeta temporal y le manda `{}` como hook. Las pruebas que solo tienen sentido en un sistema salen como omitidas en los demás. Para publicarlo tú:
 
 ```powershell
 dotnet publish src/Datgly -c Release -r win-x64 --self-contained -p:PublishSingleFile=true -o publish
 ```
 
-En Linux, usa `-r linux-x64`.
+En Linux, usa `-r linux-x64`; en una Mac, `-r osx-arm64`.
 
-Al subir una etiqueta como `v0.1.0`, [`.github/workflows/release.yml`](../.github/workflows/release.yml) compila y prueba en Windows y en Linux, y crea un Release de GitHub con `datgly.exe`, `datgly-linux-x64` y sus SHA-256. La versión sale de la etiqueta. El recorte de código (trimming) queda apagado: el código JSON usa reflexión y el recorte lo rompe.
+Al subir una etiqueta como `v0.1.0`, [`.github/workflows/release.yml`](../.github/workflows/release.yml) compila y prueba en Windows, Linux y macOS, y crea un Release de GitHub con `datgly.exe`, `datgly-linux-x64`, `datgly-osx-arm64` y sus SHA-256. La versión sale de la etiqueta. El recorte de código (trimming) queda apagado: el código JSON usa reflexión y el recorte lo rompe.
 
 ## Consultas automáticas
 

@@ -76,9 +76,9 @@ public class PlatformTests
         Assert.Equal(["serve", "--project", p], s.Claude.Get(p, "datgly")!.Value.Args);
     }
 
-    [FactOn("linux")]
+    [FactOn("linux", "macos")]
     [UnsupportedOSPlatform("windows")]
-    public void Install_OnLinux_LeavesTheCopyAbleToRun()
+    public void Install_OnUnix_LeavesTheCopyAbleToRun()
     {
         using var s = new InstallSandbox();
         File.SetUnixFileMode(s.Exe, UnixFileMode.UserRead | UnixFileMode.UserWrite);
@@ -89,9 +89,9 @@ public class PlatformTests
         Assert.True(mode.HasFlag(UnixFileMode.UserExecute | UnixFileMode.GroupExecute | UnixFileMode.OtherExecute), mode.ToString());
     }
 
-    [FactOn("linux")]
+    [FactOn("linux", "macos")]
     [UnsupportedOSPlatform("windows")]
-    public void Update_OnLinux_PointsTheInstalledHooksAtTheNewCopy_AndLeavesOtherCommands()
+    public void Update_OnUnix_PointsTheInstalledHooksAtTheNewCopy_AndLeavesOtherCommands()
     {
         using var s = new InstallSandbox();
         var p = s.Folder("update linux", git: true);
@@ -126,9 +126,9 @@ public class PlatformTests
         Assert.Contains($"Updated {Settings.HookEvents.Length} hook command(s)", s.Output);
     }
 
-    [FactOn("linux")]
+    [FactOn("linux", "macos")]
     [UnsupportedOSPlatform("windows")]
-    public void FindInPath_OnLinux_SkipsFilesThatCannotRun()
+    public void FindInPath_OnUnix_SkipsFilesThatCannotRun()
     {
         using var s = new InstallSandbox();
         var notRunnable = s.Folder("bin one");

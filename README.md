@@ -8,7 +8,7 @@ Datgly is a memory of attempts for AI coding agents. It records what an agent tr
 
 ## Help test Datgly
 
-I am measuring how well Datgly works on real projects. If you use Claude Code on Windows or Linux x64 (Mac will come later), you can help:
+I am measuring how well Datgly works on real projects. If you use Claude Code on Windows, Linux x64 or a Mac with Apple Silicon, you can help:
 
 1. [Install it](#install) in a project of your own and use it as usual for one or two weeks.
 2. Run `datgly stats --project <folder>`. It only prints numbers, never the text of your searches or records.
@@ -107,18 +107,18 @@ Search compares words. A short list of common programming words lets a search in
 
 ## Requirements
 
-- Windows 10 or 11 (64-bit), or Linux x64. macOS is being tested and has no download yet.
+- Windows 10 or 11 (64-bit), Linux x64, or a Mac with Apple Silicon (M1 or later).
 - [Claude Code](https://code.claude.com/docs), in the terminal or in the Code tab of the Claude desktop app.
 - git (optional, but without it records have no commit and the author is `unknown`).
 
-`datgly.exe` (Windows) and `datgly-linux-x64` (Linux) are single, self-contained files: they do not need .NET installed.
+`datgly.exe` (Windows), `datgly-linux-x64` (Linux) and `datgly-osx-arm64` (Mac) are single, self-contained files: they do not need .NET installed.
 
 The MCP tools work with any MCP client that runs a local stdio server. The hooks are specific to Claude Code. [How to use it with Codex CLI, Cursor and others](docs/other-clients.md).
 
 ## Install
 
 1. Download `datgly.exe` from the [latest release](https://github.com/DataV24/datgly/releases/latest). The release also has its SHA-256 in `datgly.exe.sha256`. Windows marks downloaded files: right-click `datgly.exe`, choose Properties, tick Unblock and press OK.
-2. From the folder where you saved it, install Datgly into your project. To see first every file it would create or change, add `--dry-run` (after v0.3.1): it changes nothing.
+2. From the folder where you saved it, install Datgly into your project. To see first every file it would create or change, add `--dry-run`: it changes nothing.
 
    ```powershell
    .\datgly.exe install --project "C:\path\to\your\project" --language en
@@ -130,7 +130,7 @@ The MCP tools work with any MCP client that runs a local stdio server. The hooks
 
 `datgly install`:
 
-- copies itself to `%USERPROFILE%\.datgly\bin\<version>\datgly.exe` (`~/.datgly/bin/<version>/datgly` on Linux) and registers that copy, so you can move or delete the file you downloaded;
+- copies itself to `%USERPROFILE%\.datgly\bin\<version>\datgly.exe` (`~/.datgly/bin/<version>/datgly` on Linux and Mac) and registers that copy, so you can move or delete the file you downloaded;
 - registers the `datgly` MCP server with local scope (`claude mcp add`). If the `claude` command is not in your `PATH`, for example if you only use the desktop app, it writes the server to the project's `.mcp.json` instead and approves it in `.claude/settings.local.json` (`enabledMcpjsonServers`). If Claude Code still asks to approve the `datgly` server the first time, approve it;
 - adds the hooks to `.claude/settings.local.json`, keeping what is already there;
 - adds `.attempts/`, `.claude/settings.local.json`, `CLAUDE.local.md` (and `.mcp.json` when it wrote one) to `.git/info/exclude`, without touching your `.gitignore`;
@@ -166,6 +166,18 @@ chmod +x datgly-linux-x64
 
 To check the download: `curl -LO https://github.com/DataV24/datgly/releases/latest/download/datgly-linux-x64.sha256 && sha256sum -c datgly-linux-x64.sha256`. The other commands are the same with `./datgly-linux-x64` instead of `.\datgly.exe`, for example `./datgly-linux-x64 uninstall --project ~/path/to/your/project`. Install copies it to `~/.datgly/bin/<version>/datgly`, with permission to run.
 
+### Mac
+
+For Macs with Apple Silicon. Download it from the terminal and install it the same way:
+
+```bash
+curl -LO https://github.com/DataV24/datgly/releases/latest/download/datgly-osx-arm64
+chmod +x datgly-osx-arm64
+./datgly-osx-arm64 install --project ~/path/to/your/project --language en
+```
+
+The file is not notarized by Apple. macOS may block it if you download it with a browser; `xattr -d com.apple.quarantine datgly-osx-arm64` removes that mark. To check the download: `curl -LO https://github.com/DataV24/datgly/releases/latest/download/datgly-osx-arm64.sha256 && shasum -a 256 -c datgly-osx-arm64.sha256`. The rest is as on Linux.
+
 ## Commands
 
 | Command | What it does |
@@ -189,15 +201,15 @@ Without arguments, or with an unknown one, it prints the help and exits with 1.
 
 ## Build from source
 
-With the [.NET 10 SDK](https://dotnet.microsoft.com/download), on Windows or Linux: `dotnet build` and `dotnet test`. The tests include an end-to-end one that publishes Datgly as the release does (`datgly.exe` on Windows, `datgly` on Linux). Tests that only make sense on one system show as skipped on the other. To publish it yourself:
+With the [.NET 10 SDK](https://dotnet.microsoft.com/download), on Windows, Linux or macOS: `dotnet build` and `dotnet test`. The tests include an end-to-end one that publishes Datgly as the release does (`datgly.exe` on Windows, `datgly` on Linux and macOS). Tests that only make sense on one system show as skipped on the others. To publish it yourself:
 
 ```powershell
 dotnet publish src/Datgly -c Release -r win-x64 --self-contained -p:PublishSingleFile=true -o publish
 ```
 
-On Linux, use `-r linux-x64`.
+On Linux, use `-r linux-x64`; on a Mac, `-r osx-arm64`.
 
-Pushing a tag such as `v0.1.0` runs [`.github/workflows/release.yml`](.github/workflows/release.yml), which builds and tests on Windows and Linux and creates a GitHub Release with `datgly.exe`, `datgly-linux-x64` and their SHA-256. The version comes from the tag.
+Pushing a tag such as `v0.1.0` runs [`.github/workflows/release.yml`](.github/workflows/release.yml), which builds and tests on Windows, Linux and macOS and creates a GitHub Release with `datgly.exe`, `datgly-linux-x64`, `datgly-osx-arm64` and their SHA-256. The version comes from the tag.
 
 ## Results
 
@@ -257,7 +269,7 @@ This page describes the code on `master`. The release you download may not have 
 | v0.2.2 | Fewer signatures that match by chance, and a wider secret filter |
 | v0.3.0 | Linux x64 |
 | v0.3.1 | Linux without ICU |
-| Not released yet | The real error behind PowerShell's wrapping and long outputs; `other cause` and `VERSION NOT MEASURED`; `stats` by date, status and agent, and `--csv`; notes marked as data, and a `publish --yes` that stops when something needs a look; notes about the computer at the start of a session; searches between Spanish and English; `install --dry-run`; faster hooks in big projects |
+| v0.4.0 | Mac with Apple Silicon; the real error behind PowerShell's wrapping and long outputs; `other cause` and `VERSION NOT MEASURED`; `stats` by date, status and agent, and `--csv`; notes marked as data, and a `publish --yes` that stops when something needs a look; notes about the computer at the start of a session; searches between Spanish and English; `install --dry-run`; faster hooks in big projects; less insistence on notes that did not help or whose versions changed |
 
 ## Related work
 

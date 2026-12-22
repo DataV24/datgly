@@ -61,7 +61,7 @@ public class BigProjectTests
         Assert.Equal(ConditionStatus.Changed, ConditionChecker.Evaluate(Record(("@os", "another")).Conditions, environment).Status);
     }
 
-    [FactOn("linux")]
+    [FactOn("linux", "macos")]
     public void ALinkToAFolderAbove_IsNotFollowed()
     {
         using var p = new TempProject();

@@ -1,7 +1,7 @@
 name: release
 
-# Pushing a tag such as v0.1.0 builds and tests on Windows and Linux, publishes datgly.exe and
-# datgly-linux-x64, and creates a GitHub Release with both and their SHA-256. If a job fails, there is no Release.
+# Pushing a tag such as v0.1.0 builds and tests on Windows, Linux and macOS, publishes datgly.exe,
+# datgly-linux-x64 and datgly-osx-arm64, and creates a GitHub Release with them and their SHA-256. If a job fails, there is no Release.
 on:
   push:
     tags:
@@ -96,8 +96,48 @@ jobs:
             out/datgly-linux-x64.sha256
           if-no-files-found: error
 
+  mac:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Version from the tag
+        shell: pwsh
+        run: |
+          $version = '${{ github.ref_name }}'.Substring(1)
+          if ($version -notmatch '^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$') { throw "The tag ${{ github.ref_name }} is not v<major>.<minor>.<patch>." }
+          "VERSION=$version" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
+      - run: dotnet build -p:Version=${{ env.VERSION }}
+      - run: dotnet test --no-build
+
+      # Same as Linux. macos-latest is Apple Silicon, so the file runs here before anyone downloads it.
+      - name: Publish datgly-osx-arm64
+        shell: bash
+        run: |
+          set -euo pipefail
+          dotnet publish src/Datgly/Datgly.csproj -c Release -r osx-arm64 --self-contained -p:PublishSingleFile=true -p:Version="$VERSION" -o publish-mac --nologo
+          mkdir -p out
+          mv publish-mac/datgly out/datgly-osx-arm64
+          chmod +x out/datgly-osx-arm64
+          codesign --verify --verbose out/datgly-osx-arm64
+          sh .github/scripts/test-binary.sh "$PWD/out/datgly-osx-arm64" "$VERSION"
+          cd out
+          printf '%s  datgly-osx-arm64' "$(shasum -a 256 datgly-osx-arm64 | cut -d' ' -f1)" > datgly-osx-arm64.sha256
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mac
+          path: |
+            out/datgly-osx-arm64
+            out/datgly-osx-arm64.sha256
+          if-no-files-found: error
+
   release:
-    needs: [windows, linux]
+    needs: [windows, linux, mac]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -113,15 +153,19 @@ jobs:
         run: |
           set -euo pipefail
           cd out
-          for f in datgly.exe datgly.exe.sha256 datgly-linux-x64 datgly-linux-x64.sha256; do
+          for f in datgly.exe datgly.exe.sha256 datgly-linux-x64 datgly-linux-x64.sha256 datgly-osx-arm64 datgly-osx-arm64.sha256; do
             [ -s "$f" ] || { echo "Missing $f" >&2; exit 1; }
           done
           windows_hash="$(cut -d' ' -f1 datgly.exe.sha256)"
           linux_hash="$(cut -d' ' -f1 datgly-linux-x64.sha256)"
+          mac_hash="$(cut -d' ' -f1 datgly-osx-arm64.sha256)"
           notes="Windows: download datgly.exe and follow docs/guia-prueba.md (Spanish) or the README.
           Linux (x64): download datgly-linux-x64 and follow the Linux section of the README.
+          Mac (Apple Silicon): download datgly-osx-arm64 and follow the Mac section of the README.
 
           SHA-256 of datgly.exe: \`$windows_hash\`
-          SHA-256 of datgly-linux-x64: \`$linux_hash\`"
+          SHA-256 of datgly-linux-x64: \`$linux_hash\`
+          SHA-256 of datgly-osx-arm64: \`$mac_hash\`"
           gh release create "$TAG" datgly.exe datgly.exe.sha256 datgly-linux-x64 datgly-linux-x64.sha256 \
+            datgly-osx-arm64 datgly-osx-arm64.sha256 \
             --repo "$GITHUB_REPOSITORY" --title "Datgly ${TAG#v}" --notes "$notes"

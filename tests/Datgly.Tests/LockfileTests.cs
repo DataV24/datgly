@@ -495,7 +495,7 @@ public class LockfileTests
         p.Write("rust-toolchain.toml", "[toolchain]\nchannel = \"1.76.0\"\ncomponents = [\"clippy\"]\n");
         var called = new List<string>();
 
-        var env = ProjectEnvironment.Read(p.Root, ProjectEnvironment.LanguageKeys.ToArray(), (key, _) => { called.Add(key); return "9.9.9"; });
+        var env = ProjectEnvironment.Read(p.Root, ProjectEnvironment.LanguageKeys.ToArray(), (key, _) => { lock (called) called.Add(key); return "9.9.9"; });
 
         Assert.Equal("20.11.0", env["@node"]);
         Assert.Equal("3.12.2", env["@python"]);
@@ -525,11 +525,12 @@ public class LockfileTests
     {
         using var p = new TempProject();
         var called = new List<string>();
-        string? Fake(string key, string root) { called.Add(key); return key == "@node" ? "20.1.0" : null; }
+        string? Fake(string key, string root) { lock (called) called.Add(key); return key == "@node" ? "20.1.0" : null; }
 
         var env = ProjectEnvironment.Read(p.Root, ProjectEnvironment.NamedLanguages(["react", "@NODE", "@python"]), Fake);
 
-        Assert.Equal(["@node", "@python"], called);
+        // The commands run at the same time, so they can start in any order.
+        Assert.Equal(["@node", "@python"], called.Order(StringComparer.Ordinal));
         Assert.Equal("20.1.0", env["@node"]);
         Assert.False(env.ContainsKey("@python"));
         Assert.False(env.ContainsKey("@sdk"));

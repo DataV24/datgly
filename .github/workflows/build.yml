@@ -11,8 +11,6 @@ jobs:
       matrix:
         os: [windows-latest, ubuntu-latest, macos-latest]
     runs-on: ${{ matrix.os }}
-    # macOS is not supported yet: its result shows, but does not fail the build.
-    continue-on-error: ${{ matrix.os == 'macos-latest' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
@@ -33,6 +31,18 @@ jobs:
           chmod +x out/datgly-linux-x64
           docker run --rm -v "$PWD/out:/work:ro" -v "$PWD/.github/scripts:/scripts:ro" ubuntu:24.04 \
             sh /scripts/test-without-icu.sh /work/datgly-linux-x64 0.0.0-dev
+
+      # As the release publishes it. A Mac with Apple Silicon only runs signed programs; dotnet publish signs it for this computer.
+      - name: Publish datgly-osx-arm64 and run it
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          set -euo pipefail
+          dotnet publish src/Datgly/Datgly.csproj -c Release -r osx-arm64 --self-contained -p:PublishSingleFile=true -o publish-mac --nologo
+          mkdir -p out
+          mv publish-mac/datgly out/datgly-osx-arm64
+          codesign --verify --verbose out/datgly-osx-arm64
+          sh .github/scripts/test-binary.sh "$PWD/out/datgly-osx-arm64" 0.0.0-dev
 
       # The analyzer skips CA1310 (comparisons that depend on the culture) while InvariantGlobalization is on.
       # Building once more with it off, last and in its own folder, makes any such comparison an error.
