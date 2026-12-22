@@ -29,12 +29,15 @@ public sealed partial class Installer(DatglyPaths paths, IClaudeCli claude, Text
 
     // ---------- install ----------
 
-    /// <summary>Returns the exit code. Problems found before any change leave everything as it was.</summary>
-    public int Install(string project, string? language, string currentExe, string version)
+    /// <summary>
+    /// Returns the exit code. Problems found before any change leave everything as it was. With <paramref name="dryRun"/>
+    /// it makes the same checks, says what it would change and changes nothing.
+    /// </summary>
+    public int Install(string project, string? language, string currentExe, string version, bool dryRun = false)
     {
         try
         {
-            return InstallCore(project, language, currentExe, version);
+            return InstallCore(project, language, currentExe, version, dryRun);
         }
         catch (InstallException ex)
         {
@@ -43,7 +46,7 @@ public sealed partial class Installer(DatglyPaths paths, IClaudeCli claude, Text
         }
     }
 
-    private int InstallCore(string project, string? language, string currentExe, string version)
+    private int InstallCore(string project, string? language, string currentExe, string version, bool dryRun)
     {
         var directory = NormalizePath(project);
         var saved = Directory.Exists(directory) ? ReadLanguage(directory) : null;
@@ -99,6 +102,11 @@ public sealed partial class Installer(DatglyPaths paths, IClaudeCli claude, Text
         var migrating = legacyMcp is not null || legacyEntry is not null || Settings.HasLegacyHooks(settings)
             || TrackedFiles.ReadText(localPath).Contains(RuleText.LegacyStart)
             || TrackedFiles.ReadText(Path.Combine(directory, "CLAUDE.md")).Contains(RuleText.LegacyStart);
+        if (dryRun)
+        {
+            Preview(directory, language, BinaryTarget(currentExe, version), git, settings, mcpJson, legacyMcp, entry ?? legacyEntry);
+            return 0;
+        }
         if (migrating)
             Say("Found an AttemptMemory install (Datgly's old name); moving it to Datgly.",
                 "Encontré una instalación de AttemptMemory (el nombre anterior de Datgly); la paso a Datgly.");
@@ -178,8 +186,8 @@ public sealed partial class Installer(DatglyPaths paths, IClaudeCli claude, Text
         if (!Settings.SameAs(settingsPath, settings))
         {
             TrackedFiles.Write(entry.Settings, settingsPath, Settings.ToBytes(settings));
-            Say($"Added the UserPromptSubmit, PostToolUseFailure and Stop hooks to {settingsPath}",
-                $"Agregué los hooks UserPromptSubmit, PostToolUseFailure y Stop a {settingsPath}");
+            Say($"Added the {string.Join(", ", Settings.HookEvents)} hooks to {settingsPath}",
+                $"Agregué los hooks {string.Join(", ", Settings.HookEvents)} a {settingsPath}");
             if (!useLocal)
                 Say("and approved the 'datgly' server of .mcp.json there (enabledMcpjsonServers)",
                     "y ahí mismo aprobé el servidor 'datgly' de .mcp.json (enabledMcpjsonServers)");
@@ -252,6 +260,71 @@ public sealed partial class Installer(DatglyPaths paths, IClaudeCli claude, Text
         Say($"Done. Open a new Claude Code session in {directory} to load Datgly; close the one you have open there first.",
             $"Listo. Abre una sesión nueva de Claude Code en {directory} para cargar Datgly; si tienes una abierta ahí, ciérrala primero.");
         return 0;
+    }
+
+    /// <summary>
+    /// What install would do, one line per file. It computes each file the way install does and compares it with what is
+    /// there; it writes nothing and only asks claude which servers it has. <paramref name="settings"/> and
+    /// <paramref name="mcpJson"/> are changed in memory.
+    /// </summary>
+    private void Preview(string directory, string language, string exe, GitContext? git, JsonObject settings, JsonObject? mcpJson,
+        string? legacyMcp, ProjectEntry? entry)
+    {
+        void Line(string path, bool changes, string english, string spanish)
+        {
+            if (!changes) Say($"  no change  {path}", $"  sin cambios {path}");
+            else if (File.Exists(path)) Say($"  change     {path}: {english}", $"  cambiaría   {path}: {spanish}");
+            else Say($"  create     {path}: {english}", $"  crearía     {path}: {spanish}");
+        }
+
+        Say($"Dry run for {directory}. This is what install would do; nothing was changed.",
+            $"Simulación para {directory}. Esto es lo que haría install; no se cambió nada.");
+        Line(exe, !File.Exists(exe), "a copy of this program", "una copia de este programa");
+        Line(paths.ProjectsFile, entry is null || !File.Exists(paths.ProjectsFile),
+            "remembers this project and how its files were, for update and uninstall", "recuerda este proyecto y cómo estaban sus archivos, para update y uninstall");
+
+        var mcpJsonPath = Path.Combine(directory, ".mcp.json");
+        if (mcpJson is null)
+        {
+            if (legacyMcp is not null)
+                Say("  run        claude mcp remove attempts -s local", "  correría    claude mcp remove attempts -s local");
+            Say($"  run        claude mcp add --transport stdio {Settings.ServerName} -s local -- \"{exe}\" serve --project \"{directory}\" (replaces the one there, if any)",
+                $"  correría    claude mcp add --transport stdio {Settings.ServerName} -s local -- \"{exe}\" serve --project \"{directory}\" (reemplaza al que haya)");
+            if (entry?.Mcp == "file" && File.Exists(mcpJsonPath))
+                Line(mcpJsonPath, true, "without the datgly server, which claude mcp add replaces", "sin el servidor datgly, que claude mcp add reemplaza");
+        }
+        else
+        {
+            Settings.SetMcpJsonServer(mcpJson, exe, directory);
+            Line(mcpJsonPath, !Settings.SameAs(mcpJsonPath, mcpJson), "the datgly MCP server (claude was not found in PATH)", "el servidor MCP datgly (no encontré claude en el PATH)");
+        }
+
+        var settingsPath = Path.Combine(directory, ".claude", "settings.local.json");
+        Settings.RemoveHooks(settings, Settings.IsLegacyHook);
+        Settings.AddOurHooks(settings, exe, directory);
+        if (mcpJson is null) Settings.RemoveMcpJsonApproval(settings);
+        else Settings.ApproveMcpJsonServer(settings);
+        Line(settingsPath, !Settings.SameAs(settingsPath, settings),
+            $"the hooks {string.Join(", ", Settings.HookEvents)}", $"los hooks {string.Join(", ", Settings.HookEvents)}");
+
+        if (git is not null)
+        {
+            var missing = ExcludeLines.Missing(TrackedFiles.ReadBytes(git.Exclude), git.Lines(mcpJson is not null));
+            var lines = string.Join(", ", missing);
+            Line(git.Exclude, missing.Count > 0, $"excludes {lines} from git", $"excluye {lines} de git");
+        }
+
+        var claudePath = Path.Combine(directory, "CLAUDE.md");
+        var claudeText = TrackedFiles.ReadText(claudePath);
+        if (claudeText.Contains(RuleText.Start) || claudeText.Contains(RuleText.LegacyStart))
+            Line(claudePath, true, "without the block an earlier version wrote", "sin el bloque que escribió una versión anterior");
+
+        var localPath = Path.Combine(directory, RuleText.LocalFile);
+        var next = RuleText.LocalBytesWithRule(directory, git?.Root, language);
+        Line(localPath, next is not null && TrackedFiles.Base64(next) != TrackedFiles.Base64(TrackedFiles.ReadBytes(localPath)),
+            "the usage rule, between markers", "la regla de uso, entre marcas");
+        Line(Path.Combine(directory, ".attempts", "config.json"), ReadLanguage(directory) != language,
+            $"the language of the records ({language})", $"el idioma de los registros ({language})");
     }
 
     // ---------- uninstall ----------
@@ -580,6 +653,20 @@ public sealed partial class Installer(DatglyPaths paths, IClaudeCli claude, Text
     public string InstallBinary(string currentExe, string version)
     {
         var source = Path.GetFullPath(currentExe);
+        var target = BinaryTarget(currentExe, version);
+        if (PathComparison.Same(source, target)) return target;
+        if (File.Exists(target)) return MakeExecutable(target);
+        Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+        var temp = target + ".tmp";
+        File.Copy(source, temp, overwrite: true);
+        File.Move(temp, target, overwrite: true);
+        return MakeExecutable(target);
+    }
+
+    /// <summary>Where the copy goes. If a file is there already, it is this same program.</summary>
+    private string BinaryTarget(string currentExe, string version)
+    {
+        var source = Path.GetFullPath(currentExe);
         if (!File.Exists(source))
             throw Failure($"Cannot find the running program at {source}.", $"No encuentro el programa en {source}.");
         var name = Regex.Replace(version, @"[^A-Za-z0-9._-]", "_");
@@ -587,13 +674,7 @@ public sealed partial class Installer(DatglyPaths paths, IClaudeCli claude, Text
         if (PathComparison.Same(source, target)) return target;
         if (File.Exists(target) && !SameBytes(source, target))
             target = Path.Combine(paths.Bin, name + "-" + Hash(source)[..8], Settings.ExeName);
-        if (PathComparison.Same(source, target) || (File.Exists(target) && SameBytes(source, target)))
-            return MakeExecutable(target);
-        Directory.CreateDirectory(Path.GetDirectoryName(target)!);
-        var temp = target + ".tmp";
-        File.Copy(source, temp, overwrite: true);
-        File.Move(temp, target, overwrite: true);
-        return MakeExecutable(target);
+        return target;
     }
 
     /// <summary>On Linux the copy must keep the permission to run, whatever the downloaded file had.</summary>

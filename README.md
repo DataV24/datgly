@@ -22,7 +22,7 @@ Datgly keeps a small, local record of those attempts. Agents get the relevant on
 
 ## Why not just CLAUDE.md?
 
-You could write "do not set the busy timeout, it does not help" in `CLAUDE.md` or `AGENTS.md`. Datgly exists because that file is a poor place for it:
+You could write "do not order by a DateTimeOffset, SQLite cannot do it" in `CLAUDE.md` or `AGENTS.md`. Datgly exists because that file is a poor place for it:
 
 - **It is loaded in full in every session, and it tends to grow.** Every line costs tokens in every session, whether or not it has anything to do with the task. A study of repository context files ([Gloaguen et al., 2026](https://arxiv.org/abs/2602.11988)) ran Claude Code, Codex and Qwen Code on real tasks with and without `CLAUDE.md`/`AGENTS.md`: the files did not generally raise the success rate and raised inference cost by over 20 % on average. Datgly shows at most 3 lines, and only the ones that match.
 - **A line there never expires.** "X does not work" stays true in that file after you upgrade the package that made it fail. Each Datgly record carries the versions it happened under and is marked `CHANGED` when they move.
@@ -35,12 +35,12 @@ You could write "do not set the busy timeout, it does not help" in `CLAUDE.md` o
 When a record is shown, its versions are compared with your project's current ones:
 
 ```
-[3c9e0c2e] FAILED 1 report | VALID | Set busy timeout to 5000 ms in the connection string | cause: Migrations open a second connection that ignores the timeout | goal: Fix SQLite database locked during migrations
+[3c9e0c2e] FAILED 1 report | VALID | OrderBy on a DateTimeOffset column in the query | cause: The SQLite provider cannot translate ORDER BY on DateTimeOffset | goal: List pending invitations by date
 ```
 
 - `VALID`: same versions as when it was logged. It means the conditions match, not that the diagnosis is correct. Do not repeat it blindly; retry only if you have a reason.
-- `CHANGED (Package 9.0.4->10.0.1)`: something changed since, so it can be retried.
-- `VERSION NOT MEASURED (@sdk)`: the command that gives that version did not answer in time, so whether it changed is unknown.
+- `CHANGED (Package 9.0.4->10.0.1)`: something changed since, so it can be retried. It does not say that it works now: the change may have nothing to do with the failure.
+- `VERSION NOT MEASURED (@sdk)`: the version could not be read in time (a slow command, or in a hook a very big project), so whether it changed is unknown.
 - `VALID (no version check)`: the record names no packages.
 - `other cause: ...`: another record has the same attempt and result but explains it differently.
 - `1 report`: a FAILED or PARTIAL line backed by a single record. `x3` means three records agree.
@@ -65,6 +65,13 @@ If the same name exists in two ecosystems (a package on npm and on PyPI, say), i
 
 Not yet: Go modules, Maven or Gradle. In those projects records can still be logged, but with no package names to check they show `VALID (no version check)`.
 
+What the versions do not see:
+
+- **Docker and other containers.** Datgly reads the files of the project and runs the commands of the computer it runs on. If the code runs in a container, `@os`, `@node`, `@python` and the like are those of your computer, not of the image. Package versions from lock files are right in both.
+- **Monorepos.** All the lock files under `--project` count together. A package with two versions shows both (`1.0.109 | 2.0.52`), so a change in one part marks `CHANGED` in all of it. To avoid that, install Datgly in the folder of the part you work on.
+- **Submodules.** Their files are read like any other folder, at the commit that is checked out. The commit of a record is the one of the main repository. Links to folders are not followed.
+- **Everything else.** An environment variable, a server's settings or a change in your own code can make a `VALID` record wrong, and Datgly cannot know.
+
 Lookups are cheap by design: at most 3 lines, `0 attempts.` when there is nothing, and never a dump of the whole memory.
 
 There are exactly two MCP tools:
@@ -79,7 +86,18 @@ Claude Code hooks make the memory work without the agent having to remember to a
 - **Warning when a command fails** (`PostToolUseFailure`, Bash and PowerShell only). The lines of the output that name the error are turned into a signature and searched. If an earlier attempt matches, the agent sees it right away. Windows PowerShell's wrapping is removed first. Output that names no error (a file list, only warnings, a bare "Some tests failed.") gets no signature and no search.
 - **Reminder when finishing** (`Stop`). If the same error, clearly named, appeared 2 or more times in a session and nothing was logged after it, the agent is asked once to record what it learned. Only the agent logs, because only the agent knows the cause.
 
-The hooks call the same executable with `datgly hook`, answer in under 2 seconds, and always exit 0, so a hook error never blocks Claude Code.
+The hooks call the same executable with `datgly hook` and always exit 0, so a hook error never blocks Claude Code. They look for versions only when there is a note to show, and give up on that after 1 second. In a made-up project of 100,000 files in 20,000 folders, on Linux, a hook with nothing to show took about 0.2 seconds and 45 MB, and one with a note 0.5 seconds and 60 MB (1.4 seconds with nothing in the disk cache). Windows was not measured.
+
+**What the hooks store.** Only in `.attempts/`, on your computer. Nothing is sent anywhere, and `datgly publish` shares only `records/`:
+
+| File | Written by | What is in it |
+|---|---|---|
+| `usage.jsonl` | every hook that searches or reminds, and the two tools | time, which hook or tool, the first 120 characters of the prompt, error or query, how many lines came back, session id, agent id if it is not the main one, who wrote the prompt (a person, another agent...), and the ids and status of the notes shown |
+| `session-failures.jsonl` | `PostToolUseFailure` | time, session and agent, the error signature, the first 120 characters of the command, the line that names the error and up to 500 characters of the output. Lines older than 7 days are deleted |
+| `session-reminders.jsonl` | `Stop` | time, session and the signature it reminded about |
+| `last-log` | `log_attempt` | the time of the last record |
+
+Text that looks like a secret is replaced with `[hidden]`, and your home folder with `~`. No filter catches everything. Your prompts, commands and errors are in these files, so do not commit `.attempts/`; install leaves it out of git. To erase that history, delete the files: the records are apart, in `records/`.
 
 A task that does not come in your message, such as one an agent takes from a shared task list, triggers no hook with its text. The usage rule asks the agent to call `find_attempts` for those.
 
@@ -100,7 +118,7 @@ The MCP tools work with any MCP client that runs a local stdio server. The hooks
 ## Install
 
 1. Download `datgly.exe` from the [latest release](https://github.com/DataV24/datgly/releases/latest). The release also has its SHA-256 in `datgly.exe.sha256`. Windows marks downloaded files: right-click `datgly.exe`, choose Properties, tick Unblock and press OK.
-2. From the folder where you saved it, install Datgly into your project:
+2. From the folder where you saved it, install Datgly into your project. To see first every file it would create or change, add `--dry-run` (after v0.3.1): it changes nothing.
 
    ```powershell
    .\datgly.exe install --project "C:\path\to\your\project" --language en
@@ -152,7 +170,7 @@ To check the download: `curl -LO https://github.com/DataV24/datgly/releases/late
 
 | Command | What it does |
 |---|---|
-| `datgly install --project <folder> [--language <code>]` | Install in a project. |
+| `datgly install --project <folder> [--language <code>] [--dry-run]` | Install in a project. `--dry-run` only lists what it would change. |
 | `datgly uninstall --project <folder>` | Undo the install; `.attempts/` stays. |
 | `datgly update` | Point every installed project at this copy of Datgly. |
 | `datgly stats --project <folder> [--since <date>] [--until <date>] [--csv]` | Usage counts. Only numbers, never the text of searches or records. Dates such as `2026-12-19` or `2026-12-19T18:30` are local time, and `--until` is not included. |
@@ -216,6 +234,19 @@ Full results, every run and the earlier rounds: [`benchmark/results/2026-12-18_f
 > **Shared notes are untrusted text.** Anyone who can push to a source can write a note that tries to give orders to your agent (prompt injection), and the author's name in a note is not verified. This is true for a team repository as much as for a stranger's fork. Datgly tells the agent that notes are data and not instructions, marks the ones from others as `unverified`, never adds advice to them, keeps their text from imitating Datgly's own, shows yours first and reads at most 1,000 per source. That lowers the risk; it does not remove it. Only add sources whose writers you trust, and do not let an agent that reads them run commands without your approval.
 
 The Spanish README ([docs/README.es.md](docs/README.es.md)) has the full details of every option.
+
+### What each version has
+
+This page describes the code on `master`. The release you download may not have everything yet:
+
+| Version | What it added |
+|---|---|
+| v0.1.0 | The two tools, the hooks for prompts, failed commands and the end of a session, sharing with `publish` and `fetch`, `stats`; versions of .NET and Dart/Flutter packages, `@sdk` and `@os` |
+| v0.2.0 | Versions of JavaScript, Python, Rust and PHP packages, and `@node`, `@python`, `@rust` and `@php` |
+| v0.2.2 | Fewer signatures that match by chance, and a wider secret filter |
+| v0.3.0 | Linux x64 |
+| v0.3.1 | Linux without ICU |
+| Not released yet | The real error behind PowerShell's wrapping and long outputs; `other cause` and `VERSION NOT MEASURED`; `stats` by date, status and agent, and `--csv`; notes marked as data, and a `publish --yes` that stops when something needs a look; notes about the computer at the start of a session; searches between Spanish and English; `install --dry-run`; faster hooks in big projects |
 
 ## Related work
 

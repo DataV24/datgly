@@ -72,6 +72,12 @@ public sealed class MeasuredEnvironment : Dictionary<string, string>
 
     /// <summary>Language keys whose command did not answer in time: their version is unknown, not gone.</summary>
     public HashSet<string> TimedOut { get; } = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>The project was too big to look through in the time a hook has, so no package version is known.</summary>
+    public bool PackagesTimedOut { get; set; }
+
+    /// <summary>True if the version of this key is missing because there was no time to measure it.</summary>
+    public bool NotMeasured(string key) => TimedOut.Contains(key) || (PackagesTimedOut && ProjectEnvironment.ComesFromPackageFiles(key));
 }
 
 /// <summary>Package versions found while reading the project, grouped by name and ecosystem.</summary>

@@ -16,7 +16,7 @@ public enum RunMode
 }
 
 public sealed record CommandLineOptions(RunMode Mode, string ProjectRoot, string Remote = "origin", bool Yes = false, string? Language = null,
-    DateTimeOffset? Since = null, DateTimeOffset? Until = null, bool Csv = false);
+    DateTimeOffset? Since = null, DateTimeOffset? Until = null, bool Csv = false, bool DryRun = false);
 
 /// <summary>Parses datgly's commands and runs the ones that only print a report.</summary>
 public static class DatglyCommandLine
@@ -26,9 +26,10 @@ public static class DatglyCommandLine
 
         Usage: datgly <command> [options]
 
-          install --project <folder> [--language <code>]
+          install --project <folder> [--language <code>] [--dry-run]
                         Install Datgly in a project for Claude Code. --language is the language
-                        of the records, such as es or en (en by default).
+                        of the records, such as es or en (en by default). --dry-run lists what
+                        it would change and changes nothing.
           uninstall --project <folder>
                         Undo the install. The records in .attempts are kept.
           update        Point every installed project at this copy of Datgly.
@@ -101,6 +102,7 @@ public static class DatglyCommandLine
         string? language = null;
         var yes = false;
         var csv = false;
+        var dryRun = false;
         DateTimeOffset? since = null, until = null;
         for (var i = 1; i < args.Length; i++)
         {
@@ -137,6 +139,9 @@ public static class DatglyCommandLine
                 case "--csv":
                     csv = true;
                     break;
+                case "--dry-run":
+                    dryRun = true;
+                    break;
                 case "--yes":
                     yes = true;
                     break;
@@ -161,6 +166,11 @@ public static class DatglyCommandLine
             error = "error: --language only goes with install.";
             return null;
         }
+        if (dryRun && mode != RunMode.Install)
+        {
+            error = "error: --dry-run only goes with install.";
+            return null;
+        }
         if (mode == RunMode.Update)
         {
             if (root is not null)
@@ -182,7 +192,7 @@ public static class DatglyCommandLine
             error = $"error: project folder not found: {root}";
             return null;
         }
-        return new CommandLineOptions(mode, Path.GetFullPath(root), remote ?? "origin", yes, language, since, until, csv);
+        return new CommandLineOptions(mode, Path.GetFullPath(root), remote ?? "origin", yes, language, since, until, csv, dryRun);
     }
 
     private static DateTimeOffset? ParseDate(string text) =>

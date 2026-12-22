@@ -37,8 +37,7 @@ public sealed class AttemptSearch(AttemptStore store)
     public SearchResult FindDetailed(string? task, string? error)
     {
         var all = store.LoadForSearch();
-        var environment = ProjectEnvironment.ReadFor(store.ProjectRoot, all.Select(r => r.Record));
-        return FindDetailed(all, task, ErrorReader.Relevant(error), environment, store.ProjectRoot);
+        return FindDetailed(all, task, ErrorReader.Relevant(error), shown => ProjectEnvironment.ReadFor(store.ProjectRoot, shown), store.ProjectRoot);
     }
 
     /// <summary>Searches my records and the ones fetched from sources.</summary>
@@ -59,7 +58,12 @@ public sealed class AttemptSearch(AttemptStore store)
     /// accepts are not shown, but still replace the older ones they supersede.
     /// </summary>
     public static SearchResult FindDetailed(IReadOnlyList<SearchRecord> all, string? task, string? error,
-        IReadOnlyDictionary<string, string> environment, string? projectRoot = null, Func<SearchRecord, bool>? hide = null)
+        IReadOnlyDictionary<string, string> environment, string? projectRoot = null, Func<SearchRecord, bool>? hide = null) =>
+        FindDetailed(all, task, error, _ => environment, projectRoot, hide);
+
+    /// <summary>With <paramref name="measure"/>, versions are measured only if something is found, and only for the records shown.</summary>
+    public static SearchResult FindDetailed(IReadOnlyList<SearchRecord> all, string? task, string? error,
+        Func<IReadOnlyList<AttemptRecord>, IReadOnlyDictionary<string, string>> measure, string? projectRoot = null, Func<SearchRecord, bool>? hide = null)
     {
         var none = new SearchResult(NoResults, []);
 
@@ -156,6 +160,7 @@ public sealed class AttemptSearch(AttemptStore store)
             .ThenByDescending(g => g.LastSeen)
             .Take(MaxLines)
             .ToList();
+        var environment = measure(groups.Select(g => g.Latest.Record).ToList());
 
         // g) One line per group. The first WORKED line of mine that still applies says to use it: right away
         //    when 2 or more records back it (or it was confirmed), as a first try when only one does.

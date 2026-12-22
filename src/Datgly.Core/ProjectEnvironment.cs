@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Globalization;
+using System.IO.Enumeration;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using System.Xml;
@@ -43,9 +44,19 @@ public static partial class ProjectEnvironment
     /// <summary>The keys whose version may need a command: @sdk, @node, @python, @rust and @php.</summary>
     public static IReadOnlyList<string> LanguageKeys { get; } = Tools.Select(t => t.Key).ToArray();
 
-    /// <summary>The environment for these records: a language command runs only when one of them names its key.</summary>
-    public static MeasuredEnvironment ReadFor(string projectRoot, IEnumerable<AttemptRecord> records, TimeSpan? limit = null) =>
-        Read(projectRoot, NamedLanguages(records.SelectMany(r => r.Conditions.Keys)), limit: limit);
+    /// <summary>
+    /// The environment for these records: a language command runs only when one of them names its key, and the folders are
+    /// looked through only when one of them names a package or @framework. The limit is for each of the two.
+    /// </summary>
+    public static MeasuredEnvironment ReadFor(string projectRoot, IEnumerable<AttemptRecord> records, TimeSpan? limit = null)
+    {
+        var names = records.SelectMany(r => r.Conditions.Keys).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        return Read(projectRoot, NamedLanguages(names), null, limit, names.Any(ComesFromPackageFiles));
+    }
+
+    /// <summary>True for packages and @framework, which come from files anywhere in the project.</summary>
+    public static bool ComesFromPackageFiles(string key) =>
+        !key.Equals(OsKey, StringComparison.OrdinalIgnoreCase) && !LanguageKeys.Contains(key, StringComparer.OrdinalIgnoreCase);
 
     public static bool NamesSdk(IEnumerable<string> names) => NamedLanguages(names).Contains(SdkKey);
 
@@ -73,22 +84,26 @@ public static partial class ProjectEnvironment
     /// Packages, @framework, @os, and each language version a project file gives. For a key in <paramref name="measure"/>
     /// without such a file, <paramref name="command"/> (key, project folder) gives it; if that fails, the key is left out.
     /// The commands run at the same time, each with <paramref name="limit"/> (3 seconds by default); one that throws
-    /// <see cref="TimeoutException"/> leaves its key in <see cref="MeasuredEnvironment.TimedOut"/>.
+    /// <see cref="TimeoutException"/> leaves its key in <see cref="MeasuredEnvironment.TimedOut"/>. The folders are looked
+    /// through meanwhile; past <paramref name="limit"/>, if there is one, no package counts as measured.
     /// </summary>
-    public static MeasuredEnvironment Read(string projectRoot, IReadOnlyCollection<string> measure, Func<string, string, string?>? command = null, TimeSpan? limit = null)
+    public static MeasuredEnvironment Read(string projectRoot, IReadOnlyCollection<string> measure, Func<string, string, string?>? command = null, TimeSpan? limit = null, bool packages = true)
     {
-        var result = ReadPackages(projectRoot);
-        result[OsKey] = CurrentOs();
+        var versions = new Dictionary<string, string>();
         command ??= (key, root) => DefaultCommand(key, root, limit ?? ToolTimeout);
         var running = new List<(string Key, Measurement Measurement)>();
         foreach (var tool in Tools)
         {
             var version = tool.FromFile(projectRoot);
             if (!string.IsNullOrWhiteSpace(version))
-                result[tool.Key] = version.Trim();
+                versions[tool.Key] = version.Trim();
             else if (measure.Contains(tool.Key, StringComparer.OrdinalIgnoreCase))
                 running.Add((tool.Key, new Measurement(() => command(tool.Key, projectRoot))));
         }
+        var result = packages ? ReadPackages(projectRoot, limit) : new MeasuredEnvironment();
+        result[OsKey] = CurrentOs();
+        foreach (var (key, version) in versions)
+            result[key] = version;
         foreach (var (key, measurement) in running)
         {
             var (version, timedOut) = measurement.Wait();
@@ -288,12 +303,31 @@ public static partial class ProjectEnvironment
         }
     }
 
-    private static MeasuredEnvironment ReadPackages(string projectRoot)
+    private static MeasuredEnvironment ReadPackages(string projectRoot, TimeSpan? limit)
     {
         var table = new PackageTable();
+        var clock = Stopwatch.StartNew();
+        bool Late() => clock.Elapsed > limit;
 
-        foreach (var file in EnumerateFiles(projectRoot).Order(StringComparer.Ordinal))
+        // Half of the versions could say CHANGED where nothing changed: past the limit, none counts.
+        MeasuredEnvironment TooBig()
         {
+            Console.Error.WriteLine($"warning: {projectRoot} was not looked through in time; package versions were not measured.");
+            return new MeasuredEnvironment { PackagesTimedOut = true };
+        }
+
+        var files = new List<string>();
+        foreach (var directory in PackageFiles(projectRoot))
+        {
+            if (Late())
+                return TooBig();
+            files.AddRange(directory);
+        }
+
+        foreach (var file in files.Order(StringComparer.Ordinal))
+        {
+            if (Late())
+                return TooBig();
             var name = Path.GetFileName(file);
             try
             {
@@ -331,30 +365,58 @@ public static partial class ProjectEnvironment
         return result;
     }
 
-    private static IEnumerable<string> EnumerateFiles(string root)
+    /// <summary>
+    /// The files with versions of each folder, one folder at a time. Only their names become strings: a big project has
+    /// many thousands of other files. Links to folders are not followed, because one that points up never ends.
+    /// </summary>
+    private static IEnumerable<List<string>> PackageFiles(string root)
     {
+        var options = new EnumerationOptions { AttributesToSkip = 0, IgnoreInaccessible = true };
         var pending = new Stack<string>();
         pending.Push(root);
         while (pending.Count > 0)
         {
-            var dir = pending.Pop();
-            string[] files, subdirs;
+            var files = new List<string>();
+            var folders = new List<string>();
             try
             {
-                files = Directory.GetFiles(dir);
-                subdirs = Directory.GetDirectories(dir);
+                var entries = new FileSystemEnumerable<(string Path, bool IsFolder)>(pending.Pop(),
+                    (ref FileSystemEntry e) => (e.ToFullPath(), e.IsDirectory), options)
+                {
+                    ShouldIncludePredicate = (ref FileSystemEntry e) => e.IsDirectory ? !IsIgnored(ref e) : HasVersions(e.FileName),
+                };
+                foreach (var (path, isFolder) in entries)
+                    (isFolder ? folders : files).Add(path);
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
                 continue;
             }
-
-            foreach (var f in files)
-                yield return f;
-            foreach (var d in subdirs)
-                if (!IgnoredDirectories.Contains(Path.GetFileName(d)))
-                    pending.Push(d);
+            folders.ForEach(pending.Push);
+            yield return files;
         }
+    }
+
+    /// <summary>OneDrive folders are reparse points too, so only a real link (one with a target) is left out.</summary>
+    private static bool IsIgnored(ref FileSystemEntry entry) =>
+        IgnoredDirectories.GetAlternateLookup<ReadOnlySpan<char>>().Contains(entry.FileName)
+        || ((entry.Attributes & FileAttributes.ReparsePoint) != 0 && entry.ToFileSystemInfo().LinkTarget is not null);
+
+    private static readonly string[] VersionFiles =
+    [
+        "Directory.Packages.props", "pubspec.lock", "package-lock.json", "pnpm-lock.yaml", "yarn.lock", "uv.lock", "poetry.lock",
+        "Pipfile.lock", "Cargo.lock", "composer.lock",
+    ];
+
+    private static bool HasVersions(ReadOnlySpan<char> name)
+    {
+        if (name.EndsWith(".csproj", StringComparison.OrdinalIgnoreCase)
+            || (name.StartsWith("requirements", StringComparison.OrdinalIgnoreCase) && name.EndsWith(".txt", StringComparison.OrdinalIgnoreCase)))
+            return true;
+        foreach (var file in VersionFiles)
+            if (name.Equals(file, StringComparison.OrdinalIgnoreCase))
+                return true;
+        return false;
     }
 
     private static void ReadCsproj(string file, PackageTable table)

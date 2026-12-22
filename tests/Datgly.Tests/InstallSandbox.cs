@@ -95,6 +95,8 @@ public sealed class InstallSandbox : IDisposable
 
     public int Install(string folder, string? language = null) => Run(i => i.Install(folder, language, Exe, Version));
 
+    public int DryRun(string folder, string? language = null) => Run(i => i.Install(folder, language, Exe, Version, dryRun: true));
+
     public int Uninstall(string folder) => Run(i => i.Uninstall(folder));
 
     public int Update(string exe) => Run(i => i.Update(exe, Version));

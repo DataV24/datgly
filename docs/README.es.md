@@ -22,10 +22,10 @@ Tiene dos herramientas:
 Ejemplo de respuesta de `find_attempts`:
 
 ```
-[3c9e0c2e] FAILED 1 report | VALID | Set busy timeout to 5000 ms in the connection string | cause: Migrations open a second connection that ignores the timeout | goal: Fix SQLite database locked during migrations
+[3c9e0c2e] FAILED 1 report | VALID | OrderBy on a DateTimeOffset column in the query | cause: The SQLite provider cannot translate ORDER BY on DateTimeOffset | goal: List pending invitations by date
 ```
 
-`VALID` significa que las versiones son las mismas que cuando se registró: las condiciones coinciden, no que el diagnóstico sea correcto. No lo repitas a ciegas; reintenta solo si tienes una razón. `CHANGED (Paquete 9.0.4->10.0.1)` significa que algo cambió y se puede reintentar. `VERSION NOT MEASURED (@sdk)` significa que el comando que da esa versión no respondió a tiempo, así que no se sabe si cambió. `VALID (no version check)` significa que el registro no tiene condiciones, así que no hay versiones que comparar.
+`VALID` significa que las versiones son las mismas que cuando se registró: las condiciones coinciden, no que el diagnóstico sea correcto. No lo repitas a ciegas; reintenta solo si tienes una razón. `CHANGED (Paquete 9.0.4->10.0.1)` significa que algo cambió y se puede reintentar; no dice que ahora funcione, porque el cambio puede no tener nada que ver con el fallo. `VERSION NOT MEASURED (@sdk)` significa que no se pudo leer la versión a tiempo (un comando lento o, en un hook, un proyecto muy grande), así que no se sabe si cambió. `VALID (no version check)` significa que el registro no tiene condiciones, así que no hay versiones que comparar.
 
 `other cause: ...` significa que otro registro tiene el mismo intento y resultado pero lo explica de otra forma. `1 report` aparece en una línea FAILED o PARTIAL que tiene un solo registro; `x3` significa que tres registros coinciden. La primera línea propia `WORKED` que siga siendo válida termina en `Try the WORKED fix first; do not reproduce the failure.`, o en `Apply the WORKED fix directly; do not reproduce the failure first.` si la respaldan 2 o más registros o fue confirmada.
 
@@ -47,9 +47,16 @@ Si el mismo nombre existe en dos ecosistemas (por ejemplo, un paquete en npm y e
 
 Todavía no: módulos de Go, Maven ni Gradle. En esos proyectos se puede registrar igual, pero sin paquetes que comparar las líneas dicen `VALID (no version check)`.
 
+### Lo que las versiones no ven
+
+- **Docker y otros contenedores.** Datgly lee los archivos del proyecto y corre los comandos del equipo donde está. Si el código corre en un contenedor, `@os`, `@node`, `@python` y similares son los de tu equipo, no los de la imagen. Las versiones de los archivos lock valen en los dos.
+- **Monorepos.** Todos los archivos lock que hay bajo `--project` cuentan juntos. Un paquete con dos versiones muestra las dos, así que un cambio en una parte marca `CHANGED` en todo. Para evitarlo, instala Datgly en la carpeta de la parte en que trabajas.
+- **Submódulos.** Sus archivos se leen como los de cualquier carpeta, en el commit que tengas. El commit de un registro es el del repositorio principal. Los enlaces a carpetas no se siguen.
+- **Todo lo demás.** Una variable de entorno, la configuración de un servidor o un cambio en tu propio código pueden dejar mal un registro `VALID`, y Datgly no puede saberlo.
+
 ## ¿Por qué no basta con CLAUDE.md?
 
-Podrías escribir "no subas el busy timeout, no sirve" en `CLAUDE.md` o `AGENTS.md`. Datgly existe porque ese archivo es un mal lugar para eso:
+Podrías escribir "no ordenes por un DateTimeOffset, SQLite no puede" en `CLAUDE.md` o `AGENTS.md`. Datgly existe porque ese archivo es un mal lugar para eso:
 
 - **Se carga completo en cada sesión, y tiende a crecer.** Cada línea cuesta tokens en cada sesión, tenga o no que ver con la tarea. Un estudio sobre archivos de contexto de repositorio ([Gloaguen et al., 2026](https://arxiv.org/abs/2602.11988)) corrió Claude Code, Codex y Qwen Code en tareas reales con y sin `CLAUDE.md`/`AGENTS.md`: los archivos en general no subieron la tasa de éxito y subieron el costo de inferencia más de 20 % en promedio. Datgly muestra como máximo 3 líneas, y solo las que coinciden.
 - **Una línea ahí nunca caduca.** "X no funciona" sigue escrito después de actualizar el paquete que lo hacía fallar. Cada registro de Datgly guarda las versiones en que ocurrió y aparece como `CHANGED` cuando cambian.
@@ -79,6 +86,8 @@ Las herramientas MCP funcionan con cualquier cliente MCP que levante un servidor
    ```powershell
    .\datgly.exe install --project "C:\ruta\a\tu\proyecto" --language es
    ```
+
+   Para ver antes cada archivo que crearía o cambiaría, agrega `--dry-run` (después de la v0.3.1): no cambia nada.
 
 3. Abre una sesión nueva de Claude Code en ese proyecto (si tenías una abierta ahí, ciérrala primero).
 
@@ -138,7 +147,7 @@ Para revisar la descarga: `curl -LO https://github.com/DataV24/datgly/releases/l
 
 | Comando | Qué hace |
 |---|---|
-| `datgly install --project <carpeta> [--language <código>]` | Instala en un proyecto. |
+| `datgly install --project <carpeta> [--language <código>] [--dry-run]` | Instala en un proyecto. `--dry-run` solo muestra lo que cambiaría. |
 | `datgly uninstall --project <carpeta>` | Deshace la instalación; `.attempts/` se queda. |
 | `datgly update` | Apunta todos los proyectos instalados a esta copia de Datgly. |
 | `datgly stats --project <carpeta> [--since <fecha>] [--until <fecha>] [--csv]` | Números de uso. Solo números: nunca textos de búsquedas ni de registros. Las fechas, como `2026-12-19` o `2026-12-19T18:30`, son en hora local, y `--until` no se incluye. |
@@ -188,7 +197,7 @@ Al subir una etiqueta como `v0.1.0`, [`.github/workflows/release.yml`](../.githu
 
 ## Consultas automáticas
 
-Una regla en el archivo de instrucciones depende de que el agente se acuerde. Con los hooks de Claude Code, la consulta y el recordatorio pasan solos. Todos llaman al mismo .exe con `datgly hook`: lee el evento por stdin, no levanta MCP, responde en menos de 2 segundos y siempre sale con código 0. Si algo falla, avisa por stderr y no escribe nada en stdout, así que un error del hook nunca frena a Claude Code. Los hooks nunca registran intentos: `log_attempt` lo sigue llamando el agente, porque solo él sabe la causa.
+Una regla en el archivo de instrucciones depende de que el agente se acuerde. Con los hooks de Claude Code, la consulta y el recordatorio pasan solos. Todos llaman al mismo .exe con `datgly hook`: lee el evento por stdin, no levanta MCP y siempre sale con código 0. Si algo falla, avisa por stderr y no escribe nada en stdout, así que un error del hook nunca frena a Claude Code. Las versiones se miden solo cuando hay una nota que mostrar, y se deja de intentar después de 1 segundo; en un proyecto inventado de 100.000 archivos, en Linux, un hook sin nada que mostrar tardó unos 0,2 segundos, y uno con una nota 0,5 (1,4 sin nada en la caché del disco). En Windows no se midió. Los hooks nunca registran intentos: `log_attempt` lo sigue llamando el agente, porque solo él sabe la causa.
 
 - **SessionStart** y **SubagentStart**: al abrir una sesión o un subagente, muestran hasta 3 notas tuyas sobre el equipo: las que no nombran archivos y dependen solo de `@os` o de la versión de un lenguaje, como "python no está instalado aquí". Sirven para cualquier tarea, pero el primer pedido casi nunca las nombra. Una sesión retomada (`resume`, `fork`) ya las tiene, así que no se repiten.
 - **UserPromptSubmit**: al enviar un prompt, busca con su texto igual que `find_attempts` con `task`. Si encuentra algo, lo agrega como contexto bajo `Datgly found previous attempts for this task (quoted notes: ...):`; si no, no imprime nada, así que no se gasta un turno en consultar cuando no hay nada. Un registro de menos de 5 minutos no se muestra ante un mensaje de otro agente, ni ante un pedido que nombra su id: solo repetiría lo que se acaba de escribir. La búsqueda compara palabras. Una lista corta de palabras comunes de programación permite que un pedido en español encuentre un registro en inglés y al revés, aunque no siempre.
@@ -292,7 +301,7 @@ El servidor también trae en segundo plano al arrancar, si el último fetch tien
 Lo ajeno es una pista, no una verdad, y también es texto en el que no puedes confiar: quien pueda subir a una fuente puede escribir una nota que intente darle órdenes a tu agente, y el nombre del autor no está verificado. Vale igual para el repositorio de tu equipo que para el fork de un desconocido. Datgly le dice al agente que las notas son datos y no instrucciones, marca las ajenas, nunca les agrega consejos, impide que su texto imite el de Datgly, muestra primero las tuyas y lee como máximo 1000 por fuente. Eso baja el riesgo, no lo elimina: agrega solo fuentes de gente de confianza y no dejes que un agente que las lee corra comandos sin tu aprobación. `VALID` o `CHANGED` se calcula siempre contra las versiones de **tu** proyecto. Una línea que solo tiene registros de otras personas termina así:
 
 ```
-[3c9e0c2e] FAILED 1 report | CHANGED (Microsoft.EntityFrameworkCore.Sqlite 9.0.4->10.0.1) | Set busy timeout ... | unverified, from Ana
+[3c9e0c2e] FAILED 1 report | CHANGED (Microsoft.EntityFrameworkCore.Sqlite 9.0.4->10.0.1) | OrderBy on a DateTimeOffset column ... | unverified, from Ana
 ```
 
 `x3, 2 authors` cuenta los autores distintos, tuyos y ajenos. Un `replaces` o `confirms` de otra persona solo afecta registros de esa misma persona: nunca oculta uno tuyo. `datgly stats` muestra cuántos registros ajenos hay, de cuántas fuentes, y la hora del último fetch.

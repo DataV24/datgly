@@ -40,7 +40,7 @@ public sealed class AttemptHook
     /// <summary>A message about work that just ended often comes with the note about it: showing that note back is an echo.</summary>
     public static readonly TimeSpan EchoWindow = TimeSpan.FromMinutes(5);
     public static readonly TimeSpan KeepFailures = TimeSpan.FromDays(7);
-    /// <summary>For all the version commands together: Claude Code waits for the hook, and the README promises 2 seconds.</summary>
+    /// <summary>For the version commands and, at the same time, for looking through the folders: Claude Code waits for the hook.</summary>
     public static readonly TimeSpan VersionLimit = TimeSpan.FromSeconds(1);
     public static readonly TimeSpan ReadTimeout = TimeSpan.FromMilliseconds(1500);
 
@@ -220,8 +220,7 @@ public sealed class AttemptHook
     private SearchResult Search(string? task, string? error, Func<SearchRecord, bool>? hide = null)
     {
         var all = _store.LoadForSearch();
-        var environment = ProjectEnvironment.ReadFor(_store.ProjectRoot, all.Select(r => r.Record), VersionLimit);
-        return AttemptSearch.FindDetailed(all, task, error, environment, _store.ProjectRoot, hide);
+        return AttemptSearch.FindDetailed(all, task, error, shown => ProjectEnvironment.ReadFor(_store.ProjectRoot, shown, VersionLimit), _store.ProjectRoot, hide);
     }
 
     /// <summary>agent_id comes only from a subagent or an in-process teammate. A teammate in its own pane has its own session.</summary>
@@ -250,10 +249,9 @@ public sealed class AttemptHook
             .Select(r => r.Signature)
             .ToHashSet(StringComparer.Ordinal);
         var lastLog = ReadLastLog(_store);
-        var known = KnownSignatures();
 
-        var repeated = ReadLines<SessionFailure>(FailuresPath)
-            .Where(f => f.SessionId == sessionId && f.Signature is not null && !reminded.Contains(f.Signature) && !known.Contains(f.Signature))
+        var candidates = ReadLines<SessionFailure>(FailuresPath)
+            .Where(f => f.SessionId == sessionId && f.Signature is not null && !reminded.Contains(f.Signature))
             // Two unrelated errors can share a generic signature (CS1002 in two files), so the file and the text must repeat too.
             .GroupBy(f => (f.Signature, Text: f.Generic ? ErrorSignature.StripLineNumbers(f.Error) : ""))
             .Where(g => g.Count() >= 2)
@@ -261,7 +259,12 @@ public sealed class AttemptHook
             .Where(g => lastLog is null || lastLog <= g.Last.Time)
             .OrderByDescending(g => g.Count)
             .ThenByDescending(g => g.Last.Time)
-            .FirstOrDefault();
+            .ToList();
+        // Most sessions end without a repeated error, and those need no versions.
+        if (candidates.Count == 0)
+            return null;
+        var known = KnownSignatures(candidates.Select(c => c.Last.Signature!).ToHashSet(StringComparer.Ordinal));
+        var repeated = candidates.FirstOrDefault(c => !known.Contains(c.Last.Signature!));
         if (repeated.Last is null)
             return null;
 
@@ -274,14 +277,15 @@ public sealed class AttemptHook
         return new JsonObject { ["decision"] = "block", ["reason"] = reason }.ToJsonString();
     }
 
-    /// <summary>Error signatures that have a WORKED record of mine at the current versions.</summary>
-    private HashSet<string> KnownSignatures()
+    /// <summary>The error signatures, of these, that have a WORKED record of mine at the current versions.</summary>
+    private HashSet<string> KnownSignatures(HashSet<string> signatures)
     {
-        var mine = _store.LoadAll();
+        var mine = AttemptSearch.Current(_store.LoadAll())
+            .Where(r => r.Outcome == AttemptOutcome.Worked && r.ErrorSignature is { } s && signatures.Contains(s))
+            .ToList();
         var environment = ProjectEnvironment.ReadFor(_store.ProjectRoot, mine, VersionLimit);
-        return AttemptSearch.Current(mine)
-            .Where(r => r.Outcome == AttemptOutcome.Worked
-                && ConditionChecker.Evaluate(r.Conditions, environment).Status != ConditionStatus.Changed)
+        return mine
+            .Where(r => ConditionChecker.Evaluate(r.Conditions, environment).Status != ConditionStatus.Changed)
             .Select(r => r.ErrorSignature)
             .OfType<string>()
             .ToHashSet(StringComparer.Ordinal);

@@ -33,7 +33,7 @@ switch (options.Mode)
     case RunMode.Hook:
         return AttemptHook.Run(options.ProjectRoot, Console.OpenStandardInput(), Console.Out, Console.Error);
     case RunMode.Install:
-        return new Installer(DatglyPaths.Default(), new ClaudeCli(), Console.Out).Install(options.ProjectRoot, options.Language, exe, version);
+        return new Installer(DatglyPaths.Default(), new ClaudeCli(), Console.Out).Install(options.ProjectRoot, options.Language, exe, version, options.DryRun);
     case RunMode.Uninstall:
         return new Installer(DatglyPaths.Default(), new ClaudeCli(), Console.Out).Uninstall(options.ProjectRoot);
     case RunMode.Update:

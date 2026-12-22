@@ -8,7 +8,7 @@ public enum ConditionStatus
     Changed,
     NoConditions,
 
-    /// <summary>Nothing is known to have changed, but a version command did not answer in time.</summary>
+    /// <summary>Nothing is known to have changed, but a version could not be measured in time.</summary>
     NotMeasured,
 }
 
@@ -27,7 +27,7 @@ public static class ConditionChecker
         foreach (var (name, recorded) in conditions)
         {
             var current = EnvironmentKeys.Current(environment, name, recorded);
-            if (current is null && environment is MeasuredEnvironment measured && measured.TimedOut.Contains(name))
+            if (current is null && environment is MeasuredEnvironment measured && measured.NotMeasured(name))
                 notMeasured.Add(name);
             else if (current is null)
                 changes.Add($"{name} {recorded}->missing");
